@@ -1,52 +1,109 @@
 {
-  "version": "4.1",
+  "version": "4.2",
   "format": "glTF 2.0 Binary (.glb)",
+  "authenticityDisclosure": "All 7 bundled .glb assets are original procedural CAD architectural reconstructions with generated 256x256 PBR maps (albedo, tangent-space normal, AO/metallic-roughness). They are clearly distinguished from real temple photography and live temple broadcasts.",
   "assets": [
     {
       "file": "sanctum_vel_murti.glb",
-      "bytes": 410200,
-      "triangles": 8040,
+      "bytes": 944224,
+      "triangles": 11370,
+      "textures": 12,
       "nodes": [
         "SanctumVelMain",
-        "ShanmukhaFlames"
-      ]
+        "ShanmukhaFlames",
+        "MayuraVahanaAura"
+      ],
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible (Zero third-party copyright encumbrance)",
+      "usagePermissions": "Bundled offline in Android APK assets; non-photographic artistic devotional reconstruction"
     },
     {
       "file": "brass_kuthuvilakku.glb",
-      "bytes": 112860,
+      "bytes": 248496,
       "triangles": 1912,
       "nodes": [
         "KuthuvilakkuBody",
         "KuthuvilakkuFlames"
-      ]
+      ],
+      "textures": 3,
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
     },
     {
       "file": "temple_doors_bell.glb",
-      "bytes": 299476,
+      "bytes": 640772,
       "triangles": 4280,
+      "textures": 9,
       "nodes": [
         "LeftDoorLeaf",
         "RightDoorLeaf",
         "TempleBell"
-      ]
+      ],
+      "pivot": "hinge_axis_and_bell_suspension (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
     },
     {
       "file": "carved_pillar.glb",
-      "bytes": 161200,
+      "bytes": 440348,
       "triangles": 824,
       "nodes": [
         "CarvedMandapamPillar"
-      ]
+      ],
+      "textures": 6,
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
     },
     {
       "file": "rajagopuram.glb",
-      "bytes": 482152,
+      "bytes": 856260,
       "triangles": 8936,
       "nodes": [
         "DravidianRajagopuram"
-      ]
+      ],
+      "textures": 9,
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
+    },
+    {
+      "file": "garland_mandapam_arch.glb",
+      "bytes": 468160,
+      "triangles": 5524,
+      "textures": 9,
+      "nodes": [
+        "MandapamThoranamArch",
+        "FlowerGarlands"
+      ],
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
+    },
+    {
+      "file": "temple_banyan_lotus_pond.glb",
+      "bytes": 317316,
+      "triangles": 1880,
+      "textures": 9,
+      "nodes": [
+        "TheppakulamPavilion",
+        "SacredTreeTrunk",
+        "SacredGroveFoliage"
+      ],
+      "pivot": "base_center_origin (0, 0, 0)",
+      "origin": "Original Murugan Bhakti 4.2 Procedural CAD Asset",
+      "licence": "Proprietary / Internal CC0-Compatible",
+      "usagePermissions": "Bundled offline in Android APK assets"
     }
   ],
-  "totalTriangles": 23992,
-  "totalBytes": 1465888
+  "totalTriangles": 34726,
+  "totalBytes": 3915576,
+  "totalTextures": 57
 }

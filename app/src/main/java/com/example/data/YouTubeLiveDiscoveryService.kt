@@ -255,7 +255,7 @@ object YouTubeLiveDiscoveryService {
                 val reqBuilder = Request.Builder()
                     .url(url)
                     .header("Accept", "application/json")
-                    .header("User-Agent", "MuruganBhakti/4.1 Android")
+                    .header("User-Agent", "MuruganBhakti/4.2 Android")
                 if (!firebaseIdToken.isNullOrBlank()) {
                     reqBuilder.header("Authorization", "Bearer $firebaseIdToken")
                 }
@@ -301,7 +301,7 @@ object YouTubeLiveDiscoveryService {
         runCatching {
             val req = Request.Builder()
                 .url(channel.officialWebsiteUrl)
-                .header("User-Agent", "MuruganBhakti/4.1 Android")
+                .header("User-Agent", "MuruganBhakti/4.2 Android")
                 .head()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -323,6 +323,44 @@ object YouTubeLiveDiscoveryService {
                 status = StreamAvailabilityStatus.SOURCE_UNAVAILABLE,
                 reachable = false,
                 diagnosticMessage = "Offline / unreachable: ${err.localizedMessage ?: "network error"}."
+            )
+        }
+    }
+
+    /**
+     * Internal helper exercised by JVM unit tests against an ephemeral localhost ServerSocket
+     * to verify HTTP status handling, bearer header propagation, and JSON discovery parsing
+     * end-to-end without relaxing production [isSafeHttpsEndpoint] SSRF protections.
+     */
+    internal suspend fun executeDiscoveryRequestForTest(
+        url: String,
+        channel: LiveDarshanChannel,
+        firebaseIdToken: String? = null
+    ): YouTubeDiscoveryResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "MuruganBhakti/4.2 Android")
+            if (!firebaseIdToken.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $firebaseIdToken")
+            }
+            httpClient.newCall(reqBuilder.get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    YouTubeDiscoveryResult(
+                        status = StreamAvailabilityStatus.SOURCE_UNAVAILABLE,
+                        reachable = false,
+                        diagnosticMessage = "Backend discovery returned HTTP ${resp.code}."
+                    )
+                } else {
+                    parseBackendDiscoveryJson(resp.body?.string().orEmpty(), channel)
+                }
+            }
+        }.getOrElse { err ->
+            YouTubeDiscoveryResult(
+                status = StreamAvailabilityStatus.SOURCE_UNAVAILABLE,
+                reachable = false,
+                diagnosticMessage = err.localizedMessage ?: "Connection failed"
             )
         }
     }

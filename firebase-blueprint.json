@@ -50,7 +50,7 @@
         "planId": { "type": "string", "enum": ["FREE", "MONTHLY", "ANNUAL", "FAMILY", "LEARNING_PASS"] },
         "productId": { "type": "string", "description": "Google Play SKU ID" },
         "purchaseType": { "type": "string", "enum": ["SUBS", "INAPP"] },
-        "status": { "type": "string", "enum": ["ACTIVE", "GRACE_PERIOD", "CANCELLED_UNTIL_EXPIRY", "ON_HOLD", "EXPIRED", "REVOKED", "INACTIVE"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "GRACE_PERIOD", "CANCELLED_UNTIL_EXPIRY", "PAUSED", "ON_HOLD", "EXPIRED", "REFUNDED", "REVOKED", "INACTIVE"] },
         "provider": { "type": "string", "description": "Billing provider (GOOGLE_PLAY)" },
         "verifiedServerSide": { "type": "boolean" },
         "autoRenewing": { "type": "boolean" },
@@ -58,6 +58,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["planId", "status", "provider", "verifiedServerSide", "updatedAt"]
+    },
+    "SubscriptionHistoryEvent": {
+      "title": "Immutable Subscription History Ledger Event",
+      "description": "Server-written audit event recording Google Play subscription verification, renewal, pause, cancellation, refund, or expiry.",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string" },
+        "planId": { "type": "string" },
+        "productId": { "type": "string" },
+        "status": { "type": "string" },
+        "provider": { "type": "string" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "planId", "productId", "status", "provider", "createdAt"]
     },
     "AiDailyUsageRecord": {
       "title": "AI Daily Usage & Cost Monitoring Record",
@@ -82,7 +97,7 @@
         "templeName": { "type": "string" },
         "youtubeChannelId": { "type": "string", "description": "Verified UC... 24-character YouTube channel ID or empty" },
         "verifiedVideoId": { "type": "string", "description": "Verified 11-character YouTube video ID or empty" },
-        "status": { "type": "string", "enum": ["LIVE", "UPCOMING", "OFFLINE", "RECORDED", "SOURCE_UNAVAILABLE"] },
+        "status": { "type": "string", "enum": ["LIVE", "UPCOMING", "OFFLINE", "RECORDED", "VERIFICATION_REQUIRED", "SOURCE_UNAVAILABLE"] },
         "scheduledStartNote": { "type": "string" },
         "officialPortalUrl": { "type": "string" },
         "verifiedBy": { "type": "string" },
@@ -253,6 +268,10 @@
     "/users/{userId}/entitlements/{entitlementId}": {
       "schema": { "$ref": "#/entities/ServerSubscriptionEntitlement" },
       "description": "Server-verified Google Play subscription entitlements (read-only to clients)."
+    },
+    "/users/{userId}/subscription_history/{eventId}": {
+      "schema": { "$ref": "#/entities/SubscriptionHistoryEvent" },
+      "description": "Immutable server-written subscription billing history ledger (read-only to owner and admins)."
     },
     "/users/{userId}/ai_usage/{dayKey}": {
       "schema": { "$ref": "#/entities/AiDailyUsageRecord" },

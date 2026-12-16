@@ -75,6 +75,7 @@ import com.example.ui.components.SacredAudioVisualizer
 import com.example.ui.components.SacredHeroCrossfade
 import com.example.ui.components.SacredHeroEmbers
 import com.example.ui.components.SacredPulseBeacon
+import com.example.ui.components.SacredRevealCard
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CarvedGranite
@@ -310,7 +311,7 @@ fun HomeScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                 ) {
                     Text(
-                        text = "VIRTUAL 3D SANCTUM 4.0 · PBR & SPATIAL AUDIO",
+                        text = "VIRTUAL 3D SANCTUM 4.2 · 7 GLB PBR & VOLUMETRIC LIGHT",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrightGold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -330,7 +331,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Explore PBR granite mandapams, Palani hills & seashore temples, open sanctum doors, walk through the courtyard, and light brass deepams.",
+                        text = "Enter 5 sacred temple realms with 7 PBR GLB monuments, swaying garlands, volumetric sunbeams, Shanmukha & Mayura auras, and spatial bell acoustics.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -664,9 +665,13 @@ fun HomeScreen(
                                     StreamAvailabilityStatus.UPCOMING -> AntiqueGold
                                     StreamAvailabilityStatus.OFFLINE -> CarvedGranite
                                     StreamAvailabilityStatus.RECORDED -> SanctumMaroon
+                                    StreamAvailabilityStatus.VERIFICATION_REQUIRED -> SaffronFlame
                                     StreamAvailabilityStatus.SOURCE_UNAVAILABLE -> Color(0xFF455A64)
                                 }
-                                val badgeTextColor = if (channel.status == StreamAvailabilityStatus.UPCOMING) MidnightNavy else Color.White
+                                val badgeTextColor = if (
+                                    channel.status == StreamAvailabilityStatus.UPCOMING ||
+                                    channel.status == StreamAvailabilityStatus.VERIFICATION_REQUIRED
+                                ) MidnightNavy else Color.White
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = badgeColor.copy(alpha = 0.94f),
@@ -855,12 +860,12 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Hindu Knowledge AI 4.0",
+                            text = "Hindu Knowledge AI 4.2",
                             style = MaterialTheme.typography.titleMedium,
                             color = BrightGold
                         )
                         Text(
-                            text = "Configurable Gemini tiers, 16+ verified RAG scripture sources, voice input, study plans, and quizzes in ${currentLang.displayName}.",
+                            text = "Verified Gemini tiers, response caching, 16+ RAG scripture sources, continuous voice mode, study plans, and quizzes in ${currentLang.displayName}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

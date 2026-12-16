@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
-<title>Murugan Bhakti 4.1 — glTF 2.0 PBR Virtual Temple</title>
+<title>Murugan Bhakti 4.2 — glTF 2.0 PBR Virtual Temple</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #070C18; touch-action: none; font-family: system-ui, -apple-system, sans-serif; }
   canvas { display: block; width: 100%; height: 100%; }
   #hud {
-    position: fixed; bottom: 134px; left: 50%; transform: translateX(-50%);
+    position: fixed; bottom: 138px; left: 50%; transform: translateX(-50%);
     padding: 5px 12px; border-radius: 16px;
-    background: rgba(8, 14, 28, 0.78); border: 1px solid rgba(212, 175, 55, 0.35);
+    background: rgba(8, 14, 28, 0.80); border: 1px solid rgba(212, 175, 55, 0.38);
     color: #F4D57E; font-size: 11px; letter-spacing: 0.3px;
     pointer-events: none; transition: opacity 0.6s ease; white-space: nowrap;
   }
@@ -19,19 +19,25 @@
 </head>
 <body>
 <canvas id="glcanvas"></canvas>
-<div id="hud">Streaming glTF 2.0 PBR Assets (0/5)...</div>
+<div id="hud">Streaming glTF 2.0 PBR Assets (0/7)...</div>
 <script>
 (function () {
   'use strict';
 
   const canvas = document.getElementById('glcanvas');
   const hud = document.getElementById('hud');
-  const gl = canvas.getContext('webgl', {
+  const ctxOpts = {
     antialias: true,
     alpha: false,
     depth: true,
     powerPreference: 'high-performance'
-  });
+  };
+  let gl = canvas.getContext('webgl2', ctxOpts);
+  let rendererBackend = 'WebGL 2.0';
+  if (!gl) {
+    gl = canvas.getContext('webgl', ctxOpts);
+    rendererBackend = 'WebGL 1.0';
+  }
 
   if (!gl) {
     hud.textContent = 'WebGL unavailable — switch to 2D High-Res Mode';
@@ -41,7 +47,9 @@
     return;
   }
 
-  gl.getExtension('OES_element_index_uint');
+  if (rendererBackend === 'WebGL 1.0') {
+    gl.getExtension('OES_element_index_uint');
+  }
 
   canvas.addEventListener('webglcontextlost', function (ev) {
     ev.preventDefault();
@@ -53,28 +61,63 @@
   });
 
   // -------------------------------------------------------------------------
-  // 1. State, Zones, Environments, Lighting & GPU Quality Tiers
+  // 1. State, Zones, Environments, Architectural Inspection, Lighting & GPU Tiers
   // -------------------------------------------------------------------------
   const ZONES = {
     0: { x: 0.0, y: 4.8, z: 36.0, tx: 0.0, ty: 7.5, tz: 18.0 },   // Rajagopuram
-    1: { x: 0.0, y: 3.6, z: 12.0, tx: 0.0, ty: 3.1, tz: -6.0 },   // Mandapam
+    1: { x: 0.0, y: 3.6, z: 12.5, tx: 0.0, ty: 3.1, tz: -6.0 },   // Mandapam & Thoranam
     2: { x: -11.5, y: 3.2, z: 3.0, tx: 0.0, ty: 2.8, tz: -8.5 },  // Prakaram
     3: { x: 0.0, y: 3.2, z: -2.2, tx: 0.0, ty: 3.4, tz: -12.0 },  // Sanctum Vel
-    4: { x: 14.5, y: 5.0, z: 14.0, tx: 6.5, ty: 1.5, tz: 2.0 }    // Theppakulam
+    4: { x: 14.5, y: 5.0, z: 14.0, tx: 13.5, ty: 1.5, tz: 2.0 }   // Theppakulam
+  };
+
+  const INSPECTABLES = {
+    vel: {
+      x: 0.0, y: 3.3, z: -5.4, tx: 0.0, ty: 3.3, tz: -11.9,
+      title: 'Sanctum Vel, Shanmukha Halo & Mayura Aura',
+      detail: 'Beveled sacred lance of Jnana Shakti on a double-lotus Padma Peetham, framed by carved brass Prabhavali and optional Mayura peacock-feather aura.'
+    },
+    thoranam: {
+      x: 0.0, y: 3.8, z: 11.4, tx: 0.0, ty: 4.1, tz: 3.2,
+      title: 'Mandapam Thoranam & Festival Garlands',
+      detail: 'Granite ceremonial arch draped with swaying jasmine, marigold, and mango-leaf thoranam garlands welcoming devotees toward the Garbhagriha.'
+    },
+    bell: {
+      x: 1.6, y: 4.6, z: -0.4, tx: 0.0, ty: 5.2, tz: -3.6,
+      title: 'Revolved Chola Bronze Temple Bell',
+      detail: 'Suspended bell-metal ghanta with damped harmonic swing physics; traditionally rung before entering the inner sanctum to still the mind.'
+    },
+    lamp: {
+      x: -0.6, y: 2.4, z: -5.8, tx: -2.4, ty: 1.9, tz: -9.2,
+      title: 'Brass Kuthuvilakku Oil Lamp',
+      detail: 'Five-wick South Indian standing temple lamp cast in brushed brass with live flickering warm illumination across surrounding granite.'
+    },
+    gopuram: {
+      x: 0.0, y: 6.2, z: 38.5, tx: 0.0, ty: 8.4, tz: 22.5,
+      title: '7-Tier Dravidian Rajagopuram',
+      detail: 'Monumental stepped gateway tower crowned with a barrel-vaulted Sala Shikhara and seven gilded Kalasams aligned with the sanctum axis.'
+    },
+    theppakulam: {
+      x: 14.2, y: 4.4, z: 12.6, tx: 14.0, ty: 1.4, tz: 2.0,
+      title: 'Theppakulam & Sacred Temple Grove',
+      detail: 'Stepped temple lotus tank with a central Neerazhi Mandapam pavilion surrounded by wind-swaying sacred banyan and coconut palms.'
+    }
   };
 
   const LIGHTING = {
-    DAWN:  { skyTop: [0.18, 0.22, 0.44], skyHor: [0.95, 0.56, 0.34], sunDir: [0.65, 0.35, 0.60], sunCol: [1.35, 0.88, 0.56], amb: 0.38, fog: [0.58, 0.40, 0.34], fogD: 0.011, diya: 1.15 },
-    NOON:  { skyTop: [0.16, 0.46, 0.82], skyHor: [0.76, 0.87, 0.96], sunDir: [0.22, 0.92, 0.30], sunCol: [1.55, 1.48, 1.34], amb: 0.52, fog: [0.70, 0.78, 0.86], fogD: 0.008, diya: 0.70 },
-    DUSK:  { skyTop: [0.06, 0.09, 0.24], skyHor: [0.78, 0.34, 0.22], sunDir: [-0.62, 0.32, 0.68], sunCol: [1.30, 0.68, 0.38], amb: 0.30, fog: [0.26, 0.16, 0.20], fogD: 0.013, diya: 1.45 },
-    NIGHT: { skyTop: [0.02, 0.04, 0.11], skyHor: [0.07, 0.11, 0.22], sunDir: [-0.30, 0.72, 0.62], sunCol: [0.42, 0.52, 0.78], amb: 0.20, fog: [0.05, 0.08, 0.16], fogD: 0.014, diya: 1.85 }
+    DAWN:  { skyTop: [0.18, 0.24, 0.48], skyHor: [0.95, 0.56, 0.34], sunDir: [0.65, 0.35, 0.60], sunCol: [1.35, 0.88, 0.56], amb: 0.38, fog: [0.58, 0.40, 0.34], fogD: 0.011, diya: 1.15, rayAlpha: 0.24 },
+    NOON:  { skyTop: [0.16, 0.46, 0.82], skyHor: [0.76, 0.87, 0.96], sunDir: [0.22, 0.92, 0.30], sunCol: [1.55, 1.48, 1.34], amb: 0.52, fog: [0.70, 0.78, 0.86], fogD: 0.008, diya: 0.70, rayAlpha: 0.16 },
+    DUSK:  { skyTop: [0.06, 0.09, 0.24], skyHor: [0.78, 0.34, 0.22], sunDir: [-0.62, 0.32, 0.68], sunCol: [1.30, 0.68, 0.38], amb: 0.30, fog: [0.26, 0.16, 0.20], fogD: 0.013, diya: 1.45, rayAlpha: 0.28 },
+    NIGHT: { skyTop: [0.02, 0.04, 0.11], skyHor: [0.07, 0.11, 0.22], sunDir: [-0.30, 0.72, 0.62], sunCol: [0.42, 0.52, 0.78], amb: 0.20, fog: [0.05, 0.08, 0.16], fogD: 0.014, diya: 1.85, rayAlpha: 0.03 }
   };
 
   const QUALITY = {
-    LOW:    { dpr: 1.0, maxPillars: 8,  maxLamps: 4, maxLights: 2, particles: 45 },
-    MEDIUM: { dpr: 1.5, maxPillars: 12, maxLamps: 6, maxLights: 4, particles: 95 },
-    HIGH:   { dpr: 2.0, maxPillars: 16, maxLamps: 8, maxLights: 6, particles: 160 }
+    LOW:    { dpr: 1.0, maxPillars: 8,  maxLamps: 4, maxLights: 2, particles: 45,  trees: 3, birds: 2 },
+    MEDIUM: { dpr: 1.5, maxPillars: 12, maxLamps: 6, maxLights: 4, particles: 95,  trees: 5, birds: 5 },
+    HIGH:   { dpr: 2.0, maxPillars: 16, maxLamps: 8, maxLights: 6, particles: 160, trees: 8, birds: 8 }
   };
+
+  const VALID_ENVS = ['MANDAPAM', 'PALANI', 'TIRUCHENDUR', 'THIRUPARANKUNDRAM', 'PAZHAMUDIRCHOLAI'];
 
   const state = {
     zone: 3,
@@ -89,17 +132,19 @@
     bellAngle: 0.0,
     bellVel: 0.0,
     lampsLit: 8,
-    camX: 0.0, camY: 3.2, camZ: -2.2,
-    tgtX: 0.0, tgtY: 3.4, tgtZ: -12.0,
+    // Start outside Rajagopuram for cinematic entrance dolly reveal into Sanctum Vel
+    camX: 0.0, camY: 5.4, camZ: 34.0,
+    tgtX: 0.0, tgtY: 4.5, tgtZ: -8.0,
     goalCamX: 0.0, goalCamY: 3.2, goalCamZ: -2.2,
     goalTgtX: 0.0, goalTgtY: 3.4, goalTgtZ: -12.0,
+    dollyActive: true,
     yawOffset: 0.0,
     pitchOffset: 0.0,
     zoomOffset: 0.0,
     curLight: JSON.parse(JSON.stringify(LIGHTING.DUSK)),
     loadedAssets: {},
     loadedCount: 0,
-    totalAssets: 5,
+    totalAssets: 7,
     totalUniqueTris: 0,
     totalTextures: 0
   };
@@ -107,10 +152,6 @@
   // -------------------------------------------------------------------------
   // 2. Minimal Fast Matrix Math (Float32Array column-major)
   // -------------------------------------------------------------------------
-  function mat4Identity(out) {
-    out.fill(0); out[0] = out[5] = out[10] = out[15] = 1; return out;
-  }
-
   function mat4Multiply(out, a, b) {
     for (let c = 0; c < 4; c++) {
       const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
@@ -155,7 +196,6 @@
     const cx = Math.cos(rx), sxr = Math.sin(rx);
     const cy = Math.cos(ry), syr = Math.sin(ry);
     const cz = Math.cos(rz), szr = Math.sin(rz);
-    // R = Ry * Rx * Rz
     const m00 = cy * cz + syr * sxr * szr;
     const m01 = cz * syr * sxr - cy * szr;
     const m02 = cx * syr;
@@ -174,7 +214,6 @@
   }
 
   function mat3NormalFromMat4(out, m) {
-    // Upper 3x3 inverse-transpose for non-uniform scale safety
     const a00 = m[0], a01 = m[1], a02 = m[2];
     const a10 = m[4], a11 = m[5], a12 = m[6];
     const a20 = m[8], a21 = m[9], a22 = m[10];
@@ -202,7 +241,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // 3. Shaders (Strict WebGL 1 / GLSL ES 1.00 — Cook-Torrance GGX PBR)
+  // 3. Shaders (GLSL ES 1.00 — Universally Compatible with WebGL 2.0 & 1.0)
   // -------------------------------------------------------------------------
   function compileShader(type, src) {
     const sh = gl.createShader(type);
@@ -227,7 +266,6 @@
     return p;
   }
 
-  // Main Cook-Torrance GGX PBR Shader for glTF 2.0 Meshes & Temple World
   const PBR_VS = `
     precision highp float;
     attribute vec3 aPos;
@@ -322,7 +360,6 @@
 
       vec4 texBase = uHasBaseMap > 0.5 ? texture2D(uBaseColorMap, vUv) : vec4(1.0);
       vec3 albedo = texBase.rgb * uBaseColorFactor.rgb;
-      // Approximate sRGB to linear
       albedo = pow(max(albedo, vec3(0.001)), vec3(2.1));
 
       float ao = 1.0;
@@ -345,26 +382,23 @@
       }
 
       if (uIsWater > 0.5) {
-        float w1 = sin(vWorldPos.x * 1.4 + uTime * 1.8) * 0.07;
-        float w2 = cos(vWorldPos.z * 1.6 - uTime * 1.4) * 0.07;
+        float w1 = sin(vWorldPos.x * 1.4 + uTime * 1.8) * 0.08;
+        float w2 = cos(vWorldPos.z * 1.6 - uTime * 1.4) * 0.08;
         N = normalize(vec3(w1, 1.0, w2));
-        rough = 0.14;
-        metal = 0.22;
+        rough = 0.12;
+        metal = 0.24;
       }
 
       vec3 F0 = mix(vec3(0.04), albedo, metal);
 
-      // Soft architectural contact shadow under sanctum & pillars
       float sanctumShade = smoothstep(-2.0, -11.0, vWorldPos.z) * (1.0 - smoothstep(4.0, 8.5, abs(vWorldPos.x)));
       float sunVis = mix(1.0, 0.36, sanctumShade * 0.72);
       float floorContact = smoothstep(0.0, 0.45, vWorldPos.y);
       ao *= mix(0.74, 1.0, floorContact);
 
       vec3 Lo = vec3(0.0);
-      // 1. Directional Sun/Moon Cook-Torrance Light
       Lo += evalCookTorrance(N, V, normalize(uSunDir), uSunColor * sunVis, albedo, metal, rough, F0);
 
-      // 2. Dynamic Flickering Brass Diya & Sanctum Point Lights
       for (int i = 0; i < 6; i++) {
         if (i >= uActiveLights) break;
         vec3 toL = uPointPos[i] - vWorldPos;
@@ -373,7 +407,6 @@
         Lo += evalCookTorrance(N, V, toL / max(dist, 0.01), uPointCol[i] * atten, albedo, metal, rough, F0);
       }
 
-      // 3. Hemispheric IBL Ambient + Specular Environment Reflection
       vec3 R = reflect(-V, N);
       vec3 hemi = mix(uSkyHorizon * 0.42, uSkyTop * 0.95, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
       vec3 envSpec = mix(uSkyHorizon, uSkyTop, clamp(R.y * 0.5 + 0.5, 0.0, 1.0));
@@ -381,12 +414,9 @@
       vec3 ibl = ((1.0 - Fenv) * (1.0 - metal) * albedo * hemi + Fenv * envSpec * (1.0 - rough * 0.65)) * uAmbient * ao;
 
       vec3 color = ibl + Lo + uEmissiveFactor * 1.45;
-
-      // ACES Filmic Tone Mapping + Gamma
       color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
       color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
 
-      // Atmospheric Distance Haze
       float camDist = length(uCamPos - vWorldPos);
       float fogF = 1.0 - exp(-camDist * uFogDensity);
       color = mix(color, uFogColor, clamp(fogF, 0.0, 0.85));
@@ -395,7 +425,7 @@
     }
   `;
 
-  // Sky Dome Gradient Shader
+  // Animated Sky Dome Shader with Drifting Temple Clouds, Solar Halo & Twinkling Stars
   const SKY_VS = `
     attribute vec2 aPos;
     varying vec2 vUv;
@@ -407,13 +437,61 @@
     uniform vec3 uSkyTop;
     uniform vec3 uSkyHorizon;
     uniform float uStarIntensity;
+    uniform float uTime;
+    uniform float uSunGlow;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                 mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
     void main() {
       float h = pow(clamp(vUv.y, 0.0, 1.0), 0.72);
       vec3 col = mix(uSkyHorizon, uSkyTop, h);
+      // Soft drifting temple clouds in upper sky
+      vec2 cUv = vec2(vUv.x * 3.8 + uTime * 0.015, vUv.y * 5.2);
+      float c = vnoise(cUv) * 0.62 + vnoise(cUv * 2.1 + vec2(3.1, 1.7)) * 0.38;
+      float cloudMask = smoothstep(0.56, 0.84, c) * smoothstep(0.18, 0.55, vUv.y) * (1.0 - smoothstep(0.82, 0.98, vUv.y));
+      vec3 cloudCol = mix(uSkyHorizon * 1.15, vec3(1.0, 0.92, 0.80), uSunGlow * 0.65);
+      col = mix(col, cloudCol, cloudMask * (0.28 + 0.25 * uSunGlow));
+      // Warm solar/twilight disc glow near horizon
+      float sunD = length((vUv - vec2(0.52, 0.30 + uSunGlow * 0.16)) * vec2(1.5, 1.0));
+      col += uSkyHorizon * exp(-sunD * 5.2) * 0.45 * uSunGlow;
+      // Night stars
       float starGrid = fract(sin(dot(floor(vUv * 180.0), vec2(12.9898, 78.233))) * 43758.5453);
-      float star = step(0.996, starGrid) * smoothstep(0.35, 0.85, vUv.y) * uStarIntensity;
+      float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + starGrid * 40.0);
+      float star = step(0.996, starGrid) * smoothstep(0.35, 0.85, vUv.y) * uStarIntensity * twinkle;
       col += vec3(star);
       gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  // Volumetric Sunlight Shaft Shader (Additive Golden God Rays)
+  const RAY_VS = `
+    precision mediump float;
+    attribute vec3 aPos;
+    attribute vec2 aUv;
+    uniform mat4 uModel;
+    uniform mat4 uViewProj;
+    varying vec2 vUv;
+    void main() {
+      vUv = aUv;
+      gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+    }
+  `;
+  const RAY_FS = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform vec3 uRayColor;
+    uniform float uRayAlpha;
+    uniform float uTime;
+    void main() {
+      float edge = sin(vUv.x * 3.14159);
+      float vert = (1.0 - vUv.y) * smoothstep(0.0, 0.22, vUv.y);
+      float shimmer = 0.85 + 0.15 * sin(vUv.x * 12.0 + uTime * 0.9);
+      float a = edge * edge * vert * shimmer * uRayAlpha;
+      gl_FragColor = vec4(uRayColor, a);
     }
   `;
 
@@ -446,9 +524,9 @@
 
   const pbrProg = linkProgram(PBR_VS, PBR_FS);
   const skyProg = linkProgram(SKY_VS, SKY_FS);
+  const rayProg = linkProgram(RAY_VS, RAY_FS);
   const ptProg  = linkProgram(PARTICLE_VS, PARTICLE_FS);
 
-  // Cache PBR shader locations
   const pbrLoc = {
     aPos: gl.getAttribLocation(pbrProg, 'aPos'),
     aNorm: gl.getAttribLocation(pbrProg, 'aNorm'),
@@ -481,7 +559,6 @@
     uActiveLights: gl.getUniformLocation(pbrProg, 'uActiveLights')
   };
 
-  // Fallback 1x1 white & flat-normal textures
   function makeSolidTex(r, g, b, a) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -493,7 +570,7 @@
   const whiteTex = makeSolidTex(255, 255, 255, 255);
 
   // -------------------------------------------------------------------------
-  // 4. Real Standards-Compliant glTF 2.0 Binary (.glb) Parser & Uploader
+  // 4. Standards-Compliant glTF 2.0 Binary (.glb) Parser & GPU Uploader
   // -------------------------------------------------------------------------
   function decodeImageBlob(bytes, mimeType) {
     return new Promise(function (resolve) {
@@ -565,7 +642,6 @@
     }
     if (!gltf || !binSlice) throw new Error('Incomplete GLB chunks');
 
-    // Decode all embedded PNG textures asynchronously
     const gpuTextures = [];
     if (gltf.textures && gltf.images) {
       for (let i = 0; i < gltf.textures.length; i++) {
@@ -576,7 +652,6 @@
       }
     }
 
-    // Parse PBR materials
     const gpuMaterials = (gltf.materials || []).map(function (m) {
       const pbr = m.pbrMetallicRoughness || {};
       return {
@@ -591,7 +666,6 @@
       };
     });
 
-    // Upload GPU buffers per named node
     const nodesByName = {};
     let assetTris = 0;
     (gltf.nodes || []).forEach(function (node) {
@@ -642,7 +716,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // 5. Temple Environment Base Geometry (Courtyard Floor, Sanctum Walls, Water, Hills)
+  // 5. Temple Environment Base Geometry, Volumetric Rays & Soaring Birds
   // -------------------------------------------------------------------------
   function createSimpleMesh(positions, normals, uvs, indices, mat) {
     const posBuf = gl.createBuffer();
@@ -687,12 +761,13 @@
 
   const matFloor = { baseColorFactor: [0.32, 0.30, 0.28, 1], metallicFactor: 0.06, roughnessFactor: 0.72, emissiveFactor: [0, 0, 0] };
   const matWall  = { baseColorFactor: [0.46, 0.42, 0.37, 1], metallicFactor: 0.05, roughnessFactor: 0.80, emissiveFactor: [0, 0, 0] };
+  const matCliff = { baseColorFactor: [0.34, 0.31, 0.29, 1], metallicFactor: 0.04, roughnessFactor: 0.90, emissiveFactor: [0, 0, 0] };
   const matGoldRoof = { baseColorFactor: [0.95, 0.76, 0.32, 1], metallicFactor: 0.92, roughnessFactor: 0.25, emissiveFactor: [0, 0, 0] };
   const matWater = { baseColorFactor: [0.09, 0.34, 0.44, 1], metallicFactor: 0.25, roughnessFactor: 0.14, emissiveFactor: [0, 0, 0], isWater: true };
   const matHill  = { baseColorFactor: [0.18, 0.28, 0.20, 1], metallicFactor: 0.02, roughnessFactor: 0.92, emissiveFactor: [0, 0, 0] };
+  const matForestHill = { baseColorFactor: [0.12, 0.32, 0.16, 1], metallicFactor: 0.02, roughnessFactor: 0.88, emissiveFactor: [0, 0, 0] };
   const matSand  = { baseColorFactor: [0.72, 0.62, 0.46, 1], metallicFactor: 0.02, roughnessFactor: 0.90, emissiveFactor: [0, 0, 0] };
-  const matTrunk = { baseColorFactor: [0.30, 0.21, 0.13, 1], metallicFactor: 0.02, roughnessFactor: 0.88, emissiveFactor: [0, 0, 0] };
-  const matLeaf  = { baseColorFactor: [0.14, 0.42, 0.18, 1], metallicFactor: 0.04, roughnessFactor: 0.74, emissiveFactor: [0, 0, 0] };
+  const matBird  = { baseColorFactor: [0.12, 0.10, 0.12, 1], metallicFactor: 0.02, roughnessFactor: 0.90, emissiveFactor: [0, 0, 0] };
 
   const meshCourtyard = makeBoxMesh(54, 0.4, 72, matFloor, 0.22);
   const meshSanctumBack = makeBoxMesh(9.4, 7.6, 0.8, matWall, 0.3);
@@ -708,13 +783,28 @@
   const meshOceanWater = makeBoxMesh(140.0, 0.15, 90.0, matWater, 0.1);
   const meshBeachSand = makeBoxMesh(140.0, 0.25, 36.0, matSand, 0.15);
   const meshHillBlock = makeBoxMesh(28.0, 14.0, 22.0, matHill, 0.1);
-  const meshPalmTrunk = makeBoxMesh(0.45, 8.5, 0.45, matTrunk, 0.4);
-  const meshPalmFrond = makeBoxMesh(3.8, 0.16, 0.75, matLeaf, 0.4);
+  const meshForestBlock = makeBoxMesh(26.0, 16.0, 22.0, matForestHill, 0.12);
+  const meshCliffMass = makeBoxMesh(38.0, 24.0, 14.0, matCliff, 0.14);
+  const meshBirdWing = makeBoxMesh(0.85, 0.06, 0.24, matBird, 0.2);
 
   // Sky Quad VBO
   const skyBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  // Volumetric Sunlight Shaft Quad VBO
+  const rayPosBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, rayPosBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    -1.6, 0.0, 0.0,  1.6, 0.0, 0.0,  -2.8, 12.0, 0.0,
+     1.6, 0.0, 0.0,  2.8, 12.0, 0.0, -2.8, 12.0, 0.0
+  ]), gl.STATIC_DRAW);
+  const rayUvBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, rayUvBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    0, 0, 1, 0, 0, 1,
+    1, 0, 1, 1, 0, 1
+  ]), gl.STATIC_DRAW);
 
   // Dynamic Particles (Embers + Incense Smoke + Flower Offering Petals)
   const MAX_PARTICLES = 180;
@@ -742,14 +832,16 @@
   const ptSizeBuf = gl.createBuffer();
 
   // -------------------------------------------------------------------------
-  // 6. Progressive Priority glTF 2.0 (.glb) Asset Streaming
+  // 6. Progressive Priority glTF 2.0 (.glb) Asset Streaming (All 7 Models)
   // -------------------------------------------------------------------------
   const ASSET_QUEUE = [
-    { key: 'sanctum',   url: 'models/sanctum_vel_murti.glb',   label: 'Sanctum Vel & Prabhavali' },
-    { key: 'doorsBell', url: 'models/temple_doors_bell.glb',   label: 'Carved Teak Doors & Chola Bell' },
-    { key: 'lamp',      url: 'models/brass_kuthuvilakku.glb',  label: 'Brass Kuthuvilakku Lamps' },
-    { key: 'pillar',    url: 'models/carved_pillar.glb',       label: 'Vijayanagara Carved Pillars' },
-    { key: 'gopuram',   url: 'models/rajagopuram.glb',         label: '7-Tier Dravidian Rajagopuram' }
+    { key: 'sanctum',     url: 'models/sanctum_vel_murti.glb',        label: 'Sanctum Vel, Shanmukha & Mayura Aura' },
+    { key: 'doorsBell',   url: 'models/temple_doors_bell.glb',        label: 'Carved Teak Doors & Chola Bell' },
+    { key: 'lamp',        url: 'models/brass_kuthuvilakku.glb',       label: 'Brass Kuthuvilakku Lamps' },
+    { key: 'pillar',      url: 'models/carved_pillar.glb',            label: 'Vijayanagara Carved Pillars' },
+    { key: 'garlandArch', url: 'models/garland_mandapam_arch.glb',    label: 'Mandapam Thoranam & Garlands' },
+    { key: 'gopuram',     url: 'models/rajagopuram.glb',              label: '7-Tier Dravidian Rajagopuram' },
+    { key: 'lotusGrove',  url: 'models/temple_banyan_lotus_pond.glb', label: 'Theppakulam Pavilion & Sacred Grove' }
   ];
 
   async function streamAssets() {
@@ -763,7 +855,6 @@
         state.loadedAssets[item.key] = parsed;
         state.loadedCount++;
         state.totalUniqueTris += parsed.triangles;
-        // Share granite PBR textures from loaded pillar GLB onto courtyard walls & floor!
         if (item.key === 'pillar') {
           const pNode = parsed.nodesByName.CarvedMandapamPillar;
           if (pNode && pNode.primitives[0] && pNode.primitives[0].material) {
@@ -774,9 +865,11 @@
             matWall.baseColorTex = gMat.baseColorTex;
             matWall.normalTex = gMat.normalTex;
             matWall.mrTex = gMat.mrTex;
+            matCliff.baseColorTex = gMat.baseColorTex;
+            matCliff.normalTex = gMat.normalTex;
           }
         }
-        hud.textContent = 'glTF 2.0 PBR · ' + state.loadedCount + '/' + state.totalAssets + ' GLB Assets (' + state.totalUniqueTris.toLocaleString() + ' unique tris)';
+        hud.textContent = rendererBackend + ' · glTF 2.0 PBR · ' + state.loadedCount + '/' + state.totalAssets + ' GLB (' + state.totalUniqueTris.toLocaleString() + ' tris)';
         if (window.AndroidTempleBridge && window.AndroidTempleBridge.onAssetProgress) {
           window.AndroidTempleBridge.onAssetProgress(state.loadedCount, state.totalAssets, state.totalUniqueTris, item.label);
         }
@@ -787,7 +880,7 @@
     }
     setTimeout(function () {
       hud.style.opacity = '0.0';
-    }, 3200);
+    }, 3400);
   }
 
   // -------------------------------------------------------------------------
@@ -795,7 +888,9 @@
   // -------------------------------------------------------------------------
   let dragging = false, lastX = 0, lastY = 0, lastPinch = 0;
   canvas.addEventListener('pointerdown', function (e) {
-    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    dragging = true;
+    state.dollyActive = false;
+    lastX = e.clientX; lastY = e.clientY;
   });
   window.addEventListener('pointermove', function (e) {
     if (!dragging) return;
@@ -820,15 +915,35 @@
   canvas.addEventListener('touchend', function () { lastPinch = 0; });
 
   // -------------------------------------------------------------------------
-  // 8. Android JS Bridge API (100% backwards-compatible + v4.1 GLB stats)
+  // 8. Android JS Bridge API (v4.2 Backwards-Compatible + Entrance & Inspection)
   // -------------------------------------------------------------------------
   window.templeApi = {
     setZone: function (z) {
       const zp = ZONES[z] || ZONES[3];
       state.zone = z;
+      state.dollyActive = false;
       state.goalCamX = zp.x; state.goalCamY = zp.y; state.goalCamZ = zp.z;
       state.goalTgtX = zp.tx; state.goalTgtY = zp.ty; state.goalTgtZ = zp.tz;
       state.yawOffset = 0; state.pitchOffset = 0; state.zoomOffset = 0;
+    },
+    enterFromGate: function () {
+      state.zone = 3;
+      state.camX = 0.0; state.camY = 5.4; state.camZ = 34.0;
+      state.tgtX = 0.0; state.tgtY = 4.6; state.tgtZ = -8.0;
+      state.goalCamX = 0.0; state.goalCamY = 3.2; state.goalCamZ = -2.2;
+      state.goalTgtX = 0.0; state.goalTgtY = 3.4; state.goalTgtZ = -12.0;
+      state.yawOffset = 0; state.pitchOffset = 0; state.zoomOffset = 0;
+      state.dollyActive = !state.reducedMotion;
+    },
+    inspectObject: function (key) {
+      const info = INSPECTABLES[key] || INSPECTABLES.vel;
+      state.dollyActive = false;
+      state.goalCamX = info.x; state.goalCamY = info.y; state.goalCamZ = info.z;
+      state.goalTgtX = info.tx; state.goalTgtY = info.ty; state.goalTgtZ = info.tz;
+      state.yawOffset = 0; state.pitchOffset = 0; state.zoomOffset = 0;
+      if (window.AndroidTempleBridge && window.AndroidTempleBridge.onObjectInspected) {
+        window.AndroidTempleBridge.onObjectInspected(info.title, info.detail);
+      }
     },
     setLighting: function (mode) {
       if (LIGHTING[mode]) state.lightingKey = mode;
@@ -837,13 +952,22 @@
       if (QUALITY[q]) { state.qualityKey = q; resize(); }
     },
     setEnvironment: function (env) {
-      if (env === 'MANDAPAM' || env === 'PALANI' || env === 'TIRUCHENDUR') state.environment = env;
+      if (VALID_ENVS.indexOf(env) !== -1) state.environment = env;
     },
     setDeityMode: function (mode) {
-      state.deityMode = mode === 'VEL' ? 'VEL' : 'SHANMUKHA';
+      if (mode === 'VEL' || mode === 'MAYURA' || mode === 'SHANMUKHA') {
+        state.deityMode = mode;
+      } else {
+        state.deityMode = 'SHANMUKHA';
+      }
     },
     setReducedMotion: function (flag) {
       state.reducedMotion = !!flag;
+      if (state.reducedMotion && state.dollyActive) {
+        state.dollyActive = false;
+        state.camX = state.goalCamX; state.camY = state.goalCamY; state.camZ = state.goalCamZ;
+        state.tgtX = state.goalTgtX; state.tgtY = state.goalTgtY; state.tgtZ = state.goalTgtZ;
+      }
     },
     toggleDoors: function () {
       state.doorsOpen = !state.doorsOpen;
@@ -871,6 +995,7 @@
       }
     },
     stepForward: function (delta) {
+      state.dollyActive = false;
       const dx = state.goalTgtX - state.goalCamX;
       const dz = state.goalTgtZ - state.goalCamZ;
       const len = Math.hypot(dx, dz) || 1;
@@ -882,6 +1007,7 @@
       state.goalTgtX += nx; state.goalTgtZ += nz;
     },
     strafe: function (delta) {
+      state.dollyActive = false;
       const dx = state.goalTgtX - state.goalCamX;
       const dz = state.goalTgtZ - state.goalCamZ;
       const len = Math.hypot(dx, dz) || 1;
@@ -893,12 +1019,14 @@
     },
     getAssetStats: function () {
       return JSON.stringify({
+        rendererBackend: rendererBackend,
         loadedCount: state.loadedCount,
         totalAssets: state.totalAssets,
         uniqueTriangles: state.totalUniqueTris,
         textures: state.totalTextures,
         quality: state.qualityKey,
-        environment: state.environment
+        environment: state.environment,
+        deityMode: state.deityMode
       });
     }
   };
@@ -991,7 +1119,6 @@
     const tSec = now * 0.001;
     const q = QUALITY[state.qualityKey] || QUALITY.MEDIUM;
 
-    // Smoothly interpolate lighting, camera, doors, and damped bell physics
     const targetL = LIGHTING[state.lightingKey] || LIGHTING.DUSK;
     const lSpeed = state.reducedMotion ? 0.25 : 0.06;
     lerp3(state.curLight.skyTop, targetL.skyTop, lSpeed);
@@ -1002,26 +1129,30 @@
     state.curLight.amb = lerp(state.curLight.amb, targetL.amb, lSpeed);
     state.curLight.fogD = lerp(state.curLight.fogD, targetL.fogD, lSpeed);
     state.curLight.diya = lerp(state.curLight.diya, targetL.diya, lSpeed);
+    state.curLight.rayAlpha = lerp(state.curLight.rayAlpha, targetL.rayAlpha, lSpeed);
 
-    const camLerp = state.reducedMotion ? 0.22 : 0.09;
+    // Slower cinematic entrance dolly until close to target, then crisp responsive lerp
+    const camLerp = state.reducedMotion ? 0.26 : (state.dollyActive ? 0.032 : 0.09);
     state.camX = lerp(state.camX, state.goalCamX, camLerp);
     state.camY = lerp(state.camY, state.goalCamY, camLerp);
     state.camZ = lerp(state.camZ, state.goalCamZ, camLerp);
     state.tgtX = lerp(state.tgtX, state.goalTgtX, camLerp);
     state.tgtY = lerp(state.tgtY, state.goalTgtY, camLerp);
     state.tgtZ = lerp(state.tgtZ, state.goalTgtZ, camLerp);
+    if (state.dollyActive && Math.abs(state.camZ - state.goalCamZ) < 0.65) {
+      state.dollyActive = false;
+    }
 
     state.doorAngle = lerp(state.doorAngle, state.targetDoorAngle, 0.09);
     const bellAccel = -18.0 * state.bellAngle - 1.75 * state.bellVel;
     state.bellVel += bellAccel * dt;
     state.bellAngle += state.bellVel * dt;
 
-    // Orbit offset camera around target
     const dx = state.camX - state.tgtX;
     const dy = state.camY - state.tgtY;
     const dz = state.camZ - state.tgtZ;
     const baseDist = Math.max(2.5, Math.hypot(dx, dy, dz) + state.zoomOffset);
-    const baseYaw = Math.atan2(dx, dz) + state.yawOffset + (state.reducedMotion ? 0 : Math.sin(tSec * 0.22) * 0.03);
+    const baseYaw = Math.atan2(dx, dz) + state.yawOffset + (state.reducedMotion ? 0 : Math.sin(tSec * 0.22) * 0.028);
     const basePitch = Math.max(-0.45, Math.min(0.65, Math.asin(Math.max(-0.9, Math.min(0.9, dy / (Math.hypot(dx, dy, dz) || 1)))) + state.pitchOffset));
     const ex = state.tgtX + Math.sin(baseYaw) * Math.cos(basePitch) * baseDist;
     const ey = Math.max(1.3, state.tgtY + Math.sin(basePitch) * baseDist);
@@ -1035,7 +1166,7 @@
     gl.depthFunc(gl.LEQUAL);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // --- Pass 1: Sky Dome ---
+    // --- Pass 1: Animated Sky Dome (Clouds, Solar Glow & Stars) ---
     gl.depthMask(false);
     gl.useProgram(skyProg);
     gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
@@ -1044,11 +1175,13 @@
     gl.vertexAttribPointer(skyLoc, 2, gl.FLOAT, false, 0, 0);
     gl.uniform3fv(gl.getUniformLocation(skyProg, 'uSkyTop'), state.curLight.skyTop);
     gl.uniform3fv(gl.getUniformLocation(skyProg, 'uSkyHorizon'), state.curLight.skyHor);
-    gl.uniform1f(gl.getUniformLocation(skyProg, 'uStarIntensity'), state.lightingKey === 'NIGHT' ? 0.9 : (state.lightingKey === 'DUSK' ? 0.25 : 0.0));
+    gl.uniform1f(gl.getUniformLocation(skyProg, 'uStarIntensity'), state.lightingKey === 'NIGHT' ? 0.92 : (state.lightingKey === 'DUSK' ? 0.28 : 0.0));
+    gl.uniform1f(gl.getUniformLocation(skyProg, 'uTime'), state.reducedMotion ? 0.0 : tSec);
+    gl.uniform1f(gl.getUniformLocation(skyProg, 'uSunGlow'), state.lightingKey === 'NIGHT' ? 0.08 : (state.lightingKey === 'NOON' ? 0.85 : 1.0));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.depthMask(true);
 
-    // --- Pass 2: Cook-Torrance PBR glTF 2.0 Scene ---
+    // --- Pass 2: Cook-Torrance PBR glTF 2.0 Temple Universe ---
     gl.useProgram(pbrProg);
     gl.uniformMatrix4fv(pbrLoc.uViewProj, false, vpM);
     gl.uniform3f(pbrLoc.uCamPos, ex, ey, ez);
@@ -1061,7 +1194,6 @@
     gl.uniform1f(pbrLoc.uFogDensity, state.curLight.fogD);
     gl.uniform1f(pbrLoc.uTime, tSec);
 
-    // Flickering Sacred Diya Point Lights
     const lampBoost = state.curLight.diya * (0.75 + state.lampsLit * 0.055);
     const lightDefs = [
       [0.0, 4.6, -11.2, 2.8, 1.55, 0.55],
@@ -1100,7 +1232,7 @@
     drawNode(meshOuterWall, -24.0, 2.1, 4.0);
     drawNode(meshOuterWall,  24.0, 2.1, 4.0);
 
-    // Switchable Environment Scenery (Classic Theppakulam / Palani Hills / Tiruchendur Seashore)
+    // 5 Switchable Sacred Environments
     if (state.environment === 'TIRUCHENDUR') {
       drawNode(meshBeachSand, 0, -0.32, 56.0);
       drawNode(meshOceanWater, 0, -0.36, 92.0);
@@ -1109,34 +1241,37 @@
       drawNode(meshHillBlock,  34, 5.2, -24, 0, -0.42, 0, 1.4, 1.6, 1.3);
       drawNode(meshHillBlock,   0, 6.8, -42, 0, 0.12, 0, 1.9, 1.8, 1.2);
       drawNode(meshTankWater, 14.0, -0.02, 2.0);
+    } else if (state.environment === 'THIRUPARANKUNDRAM') {
+      // Monumental rock-cut granite cliff behind the cave sanctum
+      drawNode(meshCliffMass, 0, 11.2, -23.5, 0, 0.04, 0, 1.2, 1.25, 1.1);
+      drawNode(meshCliffMass, -24, 8.0, -21.0, 0, 0.38, 0, 0.85, 0.95, 1.0);
+      drawNode(meshCliffMass,  24, 8.2, -20.5, 0, -0.34, 0, 0.85, 0.95, 1.0);
+      drawNode(meshTankWater, 14.0, -0.02, 2.0);
+    } else if (state.environment === 'PAZHAMUDIRCHOLAI') {
+      // Lush emerald fruit-grove hills embracing the temple
+      drawNode(meshForestBlock, -32, 5.5, -18, 0, 0.25, 0, 1.4, 1.5, 1.3);
+      drawNode(meshForestBlock,  32, 5.8, -16, 0, -0.30, 0, 1.4, 1.5, 1.3);
+      drawNode(meshForestBlock,   0, 7.2, -38, 0, 0.10, 0, 2.1, 1.7, 1.3);
+      drawNode(meshTankWater, 14.0, -0.02, 2.0);
     } else {
       drawNode(meshTankWater, 14.0, -0.02, 2.0);
     }
 
-    // Swaying Temple Grove Coconut Palms
-    const palmCoords = [[-16, -6], [-18, 10], [-16, 26], [18, 22], [17, -12]];
-    const sway = state.reducedMotion ? 0 : Math.sin(tSec * 1.1) * 0.05;
-    for (let p = 0; p < palmCoords.length; p++) {
-      const px = palmCoords[p][0], pz = palmCoords[p][1];
-      drawNode(meshPalmTrunk, px, 4.2, pz, 0.04, 0, sway);
-      for (let f = 0; f < 5; f++) {
-        const ang = (f / 5) * Math.PI * 2 + p;
-        drawNode(meshPalmFrond, px + Math.cos(ang) * 1.6, 8.3, pz + Math.sin(ang) * 1.6, 0.25, ang, sway);
-      }
-    }
-
-    // --- Render Loaded GLB 2.0 Assets ---
-    // 1. Sanctum Vel & Shanmukha Prabhavali (sanctum_vel_murti.glb)
+    // --- Render All 7 Loaded glTF 2.0 (.glb) PBR Models ---
+    // 1. Sanctum Vel, Shanmukha 6-Flame Halo & Mayura Vahana Peacock Aura
     if (state.loadedAssets.sanctum) {
       const sn = state.loadedAssets.sanctum.nodesByName;
       drawNode(sn.SanctumVelMain, 0.0, 0.0, -11.9, 0, 0, 0, 1.0, 1.0, 1.0);
       if (state.deityMode === 'SHANMUKHA' && sn.ShanmukhaFlames) {
         const pulse = state.reducedMotion ? 1.0 : (1.0 + 0.045 * Math.sin(tSec * 4.5));
         drawNode(sn.ShanmukhaFlames, 0.0, 0.0, -11.9, 0, 0, 0, pulse, pulse, pulse);
+      } else if (state.deityMode === 'MAYURA' && sn.MayuraVahanaAura) {
+        const fan = state.reducedMotion ? 1.0 : (1.0 + 0.03 * Math.sin(tSec * 2.2));
+        drawNode(sn.MayuraVahanaAura, 0.0, 0.0, -11.9, 0, 0, 0, fan, 1.0, 1.0);
       }
     }
 
-    // 2. Twin Animated Carved Teak Sanctum Doors & Revolved Chola Bronze Bell (temple_doors_bell.glb)
+    // 2. Twin Animated Carved Teak Sanctum Doors & Revolved Chola Bronze Bell
     if (state.loadedAssets.doorsBell) {
       const db = state.loadedAssets.doorsBell.nodesByName;
       drawNode(db.LeftDoorLeaf, -1.86, 0.0, -7.45, 0, -state.doorAngle, 0);
@@ -1144,7 +1279,7 @@
       drawNode(db.TempleBell, 0.0, 6.25, -3.6, state.bellAngle, 0, state.bellAngle * 0.25);
     }
 
-    // 3. Instanced Brass Kuthuvilakku Oil Lamps (brass_kuthuvilakku.glb)
+    // 3. Instanced Brass Kuthuvilakku Oil Lamps
     if (state.loadedAssets.lamp) {
       const lm = state.loadedAssets.lamp.nodesByName;
       const lampSpots = [
@@ -1164,7 +1299,7 @@
       }
     }
 
-    // 4. Instanced Vijayanagara Carved Mandapam Pillars (carved_pillar.glb)
+    // 4. Instanced Vijayanagara Carved Mandapam Pillars
     if (state.loadedAssets.pillar) {
       const pn = state.loadedAssets.pillar.nodesByName.CarvedMandapamPillar;
       const zRows = [-4.0, 0.5, 5.0, 9.5, 14.0, -1.8, 7.2, 12.0];
@@ -1177,13 +1312,95 @@
       }
     }
 
-    // 5. Monumental 7-Tier Dravidian Rajagopuram (rajagopuram.glb)
+    // 5. Mandapam Thoranam Arch & Wind-Swaying Flower Garlands (garland_mandapam_arch.glb)
+    if (state.loadedAssets.garlandArch) {
+      const ga = state.loadedAssets.garlandArch.nodesByName;
+      const garlandSway = state.reducedMotion ? 0 : Math.sin(tSec * 1.45) * 0.045;
+      drawNode(ga.MandapamThoranamArch, 0.0, 0.0, 3.2, 0, 0, 0, 1.0, 1.0, 1.0);
+      drawNode(ga.FlowerGarlands, 0.0, 0.0, 3.2, garlandSway, 0, 0, 1.0, 1.0, 1.0);
+      // Second garland banner closer to outer courtyard entrance
+      drawNode(ga.FlowerGarlands, 0.0, 0.0, 14.2, -garlandSway * 0.85, 0, 0, 1.0, 1.0, 1.0);
+    }
+
+    // 6. Monumental 7-Tier Dravidian Rajagopuram
     if (state.loadedAssets.gopuram) {
       const gn = state.loadedAssets.gopuram.nodesByName.DravidianRajagopuram;
       drawNode(gn, 0.0, 0.0, 22.5, 0, 0, 0, 1.05, 1.05, 1.05);
     }
 
-    // --- Pass 3: Sacred Embers, Incense Smoke & Offered Flower Petals ---
+    // 7. Theppakulam Lotus Pavilion & Wind-Swaying Sacred Banyan Grove (temple_banyan_lotus_pond.glb)
+    if (state.loadedAssets.lotusGrove) {
+      const lg = state.loadedAssets.lotusGrove.nodesByName;
+      if (state.environment !== 'TIRUCHENDUR') {
+        drawNode(lg.TheppakulamPavilion, 14.0, 0.0, 2.0, 0, 0, 0, 1.0, 1.0, 1.0);
+      }
+      const groveSpots = [
+        [-16.5, -6.5, 1.05], [-18.2, 10.5, 0.95], [-16.0, 25.5, 1.12],
+        [18.5, 22.0, 1.02],  [17.5, -12.0, 0.96], [-15.5, -17.5, 1.15],
+        [14.5, -18.5, 1.08], [-19.5, 2.0, 0.92]
+      ];
+      const treeCount = state.environment === 'PAZHAMUDIRCHOLAI'
+        ? groveSpots.length
+        : Math.min(q.trees, groveSpots.length);
+      for (let t = 0; t < treeCount; t++) {
+        const tx = groveSpots[t][0], tz = groveSpots[t][1], sc = groveSpots[t][2];
+        const wind = state.reducedMotion ? 0 : Math.sin(tSec * 1.15 + t * 1.3) * 0.032;
+        drawNode(lg.SacredTreeTrunk, tx, 0.0, tz, 0, t * 1.1, 0, sc, sc, sc);
+        drawNode(lg.SacredGroveFoliage, tx, 0.0, tz, wind, t * 1.1, wind * 0.7, sc, sc, sc);
+      }
+    }
+
+    // Soaring Temple Birds circling gracefully above the Rajagopuram
+    if (state.lightingKey !== 'NIGHT') {
+      for (let b = 0; b < q.birds; b++) {
+        const ang = (state.reducedMotion ? 0.5 : tSec * (0.24 + b * 0.03)) + b * 1.25;
+        const rad = 11.0 + (b % 3) * 4.5;
+        const bx = Math.cos(ang) * rad;
+        const bz = 14.0 + Math.sin(ang) * rad;
+        const by = 16.5 + (b % 3) * 2.2 + (state.reducedMotion ? 0 : Math.sin(tSec * 1.6 + b) * 0.6);
+        const flap = state.reducedMotion ? 0.25 : (0.15 + 0.55 * Math.sin(tSec * 7.5 + b * 1.9));
+        drawNode(meshBirdWing, bx, by, bz, 0, -ang,  flap, 1.0, 1.0, 1.0);
+        drawNode(meshBirdWing, bx, by, bz, 0, -ang, -flap, 1.0, 1.0, 1.0);
+      }
+    }
+
+    // --- Pass 3: Volumetric Sunlight Shafts into the Mandapam ---
+    if (state.curLight.rayAlpha > 0.04) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      gl.useProgram(rayProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(rayProg, 'uViewProj'), false, vpM);
+      gl.uniform3fv(gl.getUniformLocation(rayProg, 'uRayColor'), state.curLight.sunCol);
+      gl.uniform1f(gl.getUniformLocation(rayProg, 'uRayAlpha'), state.curLight.rayAlpha);
+      gl.uniform1f(gl.getUniformLocation(rayProg, 'uTime'), state.reducedMotion ? 0 : tSec);
+
+      const aRayPos = gl.getAttribLocation(rayProg, 'aPos');
+      gl.bindBuffer(gl.ARRAY_BUFFER, rayPosBuf);
+      gl.enableVertexAttribArray(aRayPos);
+      gl.vertexAttribPointer(aRayPos, 3, gl.FLOAT, false, 0, 0);
+
+      const aRayUv = gl.getAttribLocation(rayProg, 'aUv');
+      gl.bindBuffer(gl.ARRAY_BUFFER, rayUvBuf);
+      gl.enableVertexAttribArray(aRayUv);
+      gl.vertexAttribPointer(aRayUv, 2, gl.FLOAT, false, 0, 0);
+
+      const raySpots = [
+        [-2.8, 0.2, -3.5, 0.15, 0.3, -0.34],
+        [ 2.6, 0.2,  4.8, 0.12, -0.25, -0.30],
+        [-1.8, 0.2, 11.5, 0.14, 0.22, -0.28]
+      ];
+      for (let r = 0; r < raySpots.length; r++) {
+        const rs = raySpots[r];
+        mat4TRS(modM, rs[0], rs[1], rs[2], rs[3], rs[4], rs[5], 1.0, 1.0, 1.0);
+        gl.uniformMatrix4fv(gl.getUniformLocation(rayProg, 'uModel'), false, modM);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // --- Pass 4: Sacred Embers, Incense Smoke & Offered Flower Petals ---
     const activePts = Math.min(q.particles, MAX_PARTICLES);
     for (let i = 0; i < activePts; i++) {
       const pt = particles[i];

@@ -271,6 +271,7 @@ enum class StreamAvailabilityStatus(val badgeText: String, val detailLabel: Stri
     UPCOMING("UPCOMING", "Scheduled daily puja broadcast window"),
     OFFLINE("OFFLINE", "Outside live broadcast hours"),
     RECORDED("RECORDED ARCHIVE", "Official recorded temple archive (not live)"),
+    VERIFICATION_REQUIRED("VERIFICATION NEEDED", "Pending official temple channel verification"),
     SOURCE_UNAVAILABLE("SOURCE UNAVAILABLE", "No public live camera stream; official portal available")
 }
 

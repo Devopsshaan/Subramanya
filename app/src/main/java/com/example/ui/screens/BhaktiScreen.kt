@@ -64,6 +64,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -986,11 +987,29 @@ private fun HinduAiAssistantSection(
     val activeMode by aiViewModel.studyMode.collectAsState()
     val selectedModel by aiViewModel.selectedModel.collectAsState()
     val usageStats by aiViewModel.usageStats.collectAsState()
+    val voiceAutoSpeak by aiViewModel.voiceAutoSpeak.collectAsState()
     val audioState by audioEngine.state.collectAsState()
 
     var promptInput by remember { mutableStateOf("") }
     var isListeningVoice by remember { mutableStateOf(false) }
     var voiceStatusNote by remember { mutableStateOf<String?>(null) }
+    var lastAutoSpokenTurnId by remember { mutableStateOf<String?>(null) }
+
+    // Continuous Voice Q&A: automatically read the latest AI answer aloud when Voice Auto-Reply is enabled
+    LaunchedEffect(messages, voiceAutoSpeak) {
+        if (!voiceAutoSpeak) return@LaunchedEffect
+        val latest = messages.lastOrNull() ?: return@LaunchedEffect
+        if (!latest.isUser && latest.id != lastAutoSpokenTurnId) {
+            lastAutoSpokenTurnId = latest.id
+            audioEngine.playRecitation(
+                trackId = latest.id,
+                title = "AI Scripture Answer",
+                text = latest.text.take(1600),
+                language = language,
+                withDroneHz = null
+            )
+        }
+    }
 
     val speechRecognizer = remember(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -1040,6 +1059,10 @@ private fun HinduAiAssistantSection(
     }
 
     fun startVoiceListening() {
+        // Interrupt active TTS/chant playback immediately so microphone never hears app audio
+        if (audioState.isPlaying) {
+            audioEngine.stopAll()
+        }
         val recognizer = speechRecognizer
         if (recognizer == null) {
             voiceStatusNote = "On-device speech recognition is not installed on this device."
@@ -1130,6 +1153,18 @@ private fun HinduAiAssistantSection(
                             )
                         )
                     }
+                    FilterChip(
+                        selected = voiceAutoSpeak,
+                        onClick = { aiViewModel.toggleVoiceAutoSpeak() },
+                        label = { Text(if (voiceAutoSpeak) "Voice Auto On" else "Voice Auto", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AntiqueGold,
+                            selectedLabelColor = MidnightNavy,
+                            containerColor = MidnightNavy,
+                            labelColor = PeacockLight
+                        ),
+                        modifier = Modifier.testTag("ai_voice_auto_reply_chip")
+                    )
                 }
                 if (messages.isNotEmpty()) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1139,7 +1174,7 @@ private fun HinduAiAssistantSection(
                 }
             }
             Text(
-                text = "Model: ${selectedModel.modelId} · ${usageStats.queriesUsed}/${usageStats.maxSessionQueries} queries · ~${usageStats.estimatedTokens} tokens · ${usageStats.estimatedCostDisplay}",
+                text = "Model: ${selectedModel.modelId} · ${usageStats.queriesUsed}/${usageStats.maxSessionQueries} queries · ${usageStats.cacheHits} cached · ~${usageStats.estimatedTokens} tokens · ${usageStats.estimatedCostDisplay}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1164,7 +1199,7 @@ private fun HinduAiAssistantSection(
                                 Icon(Icons.Filled.AutoAwesome, null, tint = PeacockLight, modifier = Modifier.size(22.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Hindu Knowledge AI 4.0 · 16+ Verified RAG",
+                                    text = "Hindu Knowledge AI 4.2 · 16+ Verified RAG",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = BrightGold
                                 )

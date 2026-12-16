@@ -572,6 +572,9 @@ private fun DevotionalCinemaList(
                 (selectedCollection == "All" || item.category == selectedCollection)
         }
     }
+    val continueWatching = remember(allItems, watchedIds) {
+        watchedIds.reversed().mapNotNull { id -> allItems.firstOrNull { it.id == id } }.take(4)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -616,6 +619,50 @@ private fun DevotionalCinemaList(
                                 labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
+                    }
+                }
+            }
+        }
+
+        if (continueWatching.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "CONTINUE WATCHING (${continueWatching.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PeacockLight
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        continueWatching.forEach { recent ->
+                            Surface(
+                                onClick = { onOpenCinema(recent) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = SanctumMaroon.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .width(196.dp)
+                                    .border(1.dp, AntiqueGold.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .testTag("continue_watching_${recent.id}")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = recent.format.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AntiqueGold
+                                    )
+                                    Text(
+                                        text = recent.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = BrightGold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -728,8 +775,9 @@ private fun CinemaPlayerView(
     BackHandler { onBack() }
     val context = LocalContext.current
     var showSubtitles by remember { mutableStateOf(true) }
+    var subtitleLang by remember(language) { mutableStateOf(language) }
     var activeChapter by remember { mutableIntStateOf(0) }
-    val subtitles = item.subtitleLines[language] ?: item.subtitleLines[AppLanguage.ENGLISH].orEmpty()
+    val subtitles = item.subtitleLines[subtitleLang] ?: item.subtitleLines[AppLanguage.ENGLISH].orEmpty()
     val currentSubtitle = subtitles.getOrNull(activeChapter % subtitles.size.coerceAtLeast(1)).orEmpty()
 
     LazyColumn(
@@ -773,7 +821,7 @@ private fun CinemaPlayerView(
                             .fillMaxWidth()
                     ) {
                         Text(
-                            text = currentSubtitle,
+                            text = "[${subtitleLang.shortCode}] $currentSubtitle",
                             style = MaterialTheme.typography.bodyMedium,
                             color = BrightGold,
                             modifier = Modifier.padding(12.dp)
@@ -790,7 +838,32 @@ private fun CinemaPlayerView(
                 Text(text = item.title, style = MaterialTheme.typography.headlineMedium, color = BrightGold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = item.synopsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = subtitleLang == lang,
+                            onClick = {
+                                subtitleLang = lang
+                                showSubtitles = true
+                            },
+                            label = { Text(lang.nativeLabel, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AntiqueGold,
+                                selectedLabelColor = MidnightNavy,
+                                containerColor = MidnightElevated,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("cinema_sub_lang_${lang.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {

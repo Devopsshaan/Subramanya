@@ -374,3 +374,44 @@ fun <T> SacredTabTransition(
         }
     }
 }
+
+/**
+ * Staggered spring-smooth entrance reveal for devotional cards & feature sections.
+ * Bypasses animation immediately when reducedMotion is enabled.
+ */
+@Composable
+fun SacredRevealCard(
+    index: Int,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    if (reducedMotion) {
+        Box(modifier = modifier) { content() }
+        return
+    }
+    var visible by remember(index) { mutableIntStateOf(0) }
+    LaunchedEffect(index) {
+        delay((index.coerceIn(0, 6) * 45L))
+        visible = 1
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible == 1) 1f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "revealAlpha"
+    )
+    val offsetY by animateFloatAsState(
+        targetValue = if (visible == 1) 0f else 18f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "revealOffsetY"
+    )
+    Box(
+        modifier = modifier.graphicsLayer {
+            this.alpha = alpha
+            this.translationY = offsetY
+        }
+    ) {
+        content()
+    }
+}
+

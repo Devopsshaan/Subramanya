@@ -106,7 +106,22 @@ private val QUALITY_TIERS = listOf("LOW", "MEDIUM", "HIGH")
 private val ENVIRONMENTS = listOf(
     "MANDAPAM" to "Classic",
     "PALANI" to "Palani Hills",
-    "TIRUCHENDUR" to "Seashore"
+    "TIRUCHENDUR" to "Seashore",
+    "THIRUPARANKUNDRAM" to "Rock Cave",
+    "PAZHAMUDIRCHOLAI" to "Sacred Grove"
+)
+private val DEITY_MODES = listOf(
+    "SHANMUKHA" to "Shanmukha",
+    "MAYURA" to "Mayura Aura",
+    "VEL" to "Sacred Vel"
+)
+private val INSPECT_KEYS = listOf(
+    "vel" to "Inspect Vel",
+    "thoranam" to "Thoranam",
+    "bell" to "Bronze Bell",
+    "lamp" to "Brass Diya",
+    "gopuram" to "Gopuram",
+    "theppakulam" to "Lotus Tank"
 )
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -126,14 +141,16 @@ fun VirtualTempleScreen(
     var lightingIdx by remember { mutableIntStateOf(2) }
     var qualityIdx by remember { mutableIntStateOf(1) }
     var envIdx by remember { mutableIntStateOf(0) }
-    var shanmukhaHalo by remember { mutableStateOf(true) }
+    var deityIdx by remember { mutableIntStateOf(0) }
+    var inspectIdx by remember { mutableIntStateOf(0) }
+    var inspectedInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var doorsOpen by remember { mutableStateOf(true) }
     var lampsLitCount by remember { mutableIntStateOf(8) }
     var flowerOfferings by remember { mutableIntStateOf(0) }
     var showWalkPad by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var statusFeedback by remember {
-        mutableStateOf("Virtual Temple 4.1 · Streaming glTF 2.0 (.glb) PBR Assets · Drag to look, pinch to zoom")
+        mutableStateOf("Virtual Temple 4.2 · Streaming 7 glTF 2.0 (.glb) PBR Models · Drag to orbit, pinch to zoom")
     }
 
     DisposableEffect(Unit) {
@@ -175,6 +192,14 @@ fun VirtualTempleScreen(
                                     post {
                                         use2DFallback = true
                                         statusFeedback = "Switched to 2D High-Res Fallback ($reason)"
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun onObjectInspected(title: String, detail: String) {
+                                    post {
+                                        inspectedInfo = title to detail
+                                        statusFeedback = "Inspecting $title"
                                     }
                                 }
                             },
@@ -219,9 +244,9 @@ fun VirtualTempleScreen(
                                 val mode = LIGHTING_MODES[lightingIdx]
                                 val q = QUALITY_TIERS[qualityIdx]
                                 val env = ENVIRONMENTS[envIdx].first
-                                val deity = if (shanmukhaHalo) "SHANMUKHA" else "VEL"
+                                val deity = DEITY_MODES[deityIdx].first
                                 view?.evaluateJavascript(
-                                    "window.templeApi && (window.templeApi.setZone($selectedZone), window.templeApi.setLighting('$mode'), window.templeApi.setQuality('$q'), window.templeApi.setEnvironment('$env'), window.templeApi.setDeityMode('$deity'), window.templeApi.setReducedMotion($reducedMotion));",
+                                    "window.templeApi && (window.templeApi.setLighting('$mode'), window.templeApi.setQuality('$q'), window.templeApi.setEnvironment('$env'), window.templeApi.setDeityMode('$deity'), window.templeApi.setReducedMotion($reducedMotion));",
                                     null
                                 )
                             }
@@ -308,16 +333,16 @@ fun VirtualTempleScreen(
                         }
                     }
 
-                    // Deity Presentation Toggle (Shanmukha Halo / Sacred Vel)
+                    // Deity Presentation Cycle (Shanmukha Halo / Mayura Peacock Aura / Sacred Vel)
                     Surface(
                         onClick = {
-                            shanmukhaHalo = !shanmukhaHalo
-                            val mode = if (shanmukhaHalo) "SHANMUKHA" else "VEL"
-                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setDeityMode('$mode');", null)
-                            statusFeedback = if (shanmukhaHalo) {
-                                "Shanmukha 6-Flame Prabhavali illuminated · Virtual representation"
-                            } else {
-                                "Sacred Beveled Golden Vel Sanctum · Virtual representation"
+                            deityIdx = (deityIdx + 1) % DEITY_MODES.size
+                            val (modeKey, modeLabel) = DEITY_MODES[deityIdx]
+                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setDeityMode('$modeKey');", null)
+                            statusFeedback = when (modeKey) {
+                                "SHANMUKHA" -> "Shanmukha 6-Flame Prabhavali illuminated · Virtual representation"
+                                "MAYURA" -> "Mayura Vahana emerald-gold peacock aura illuminated · Virtual representation"
+                                else -> "Sacred Beveled Golden Vel Sanctum · Virtual representation"
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
@@ -333,7 +358,7 @@ fun VirtualTempleScreen(
                             Icon(Icons.Filled.AutoAwesome, "Deity Presentation", tint = BrightGold, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (shanmukhaHalo) "Shanmukha" else "Vel",
+                                text = DEITY_MODES[deityIdx].second,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BrightGold
                             )
@@ -435,6 +460,42 @@ fun VirtualTempleScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
+
+            inspectedInfo?.let { (title, detail) ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SanctumMaroon.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AntiqueGold.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .testTag("temple_inspector_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrightGold
+                            )
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(onClick = { inspectedInfo = null }) {
+                            Text("Hide", color = AntiqueGold)
+                        }
+                    }
+                }
+            }
         }
 
         // Optional On-Screen Free-Walk Locomotion D-Pad (right side, above bottom bar)
@@ -529,6 +590,39 @@ fun VirtualTempleScreen(
                 }
 
                 if (!use2DFallback) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            inspectedInfo = null
+                            selectedZone = 3
+                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.enterFromGate();", null)
+                            statusFeedback = "Cinematic Temple Entry: Gliding from Rajagopuram through Thoranam to Sanctum Vel"
+                        },
+                        label = { Text("Gate Entry", style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MidnightElevated.copy(alpha = 0.85f),
+                            labelColor = PeacockLight
+                        ),
+                        modifier = Modifier.testTag("temple_gate_entry_button")
+                    )
+
+                    FilterChip(
+                        selected = inspectedInfo != null,
+                        onClick = {
+                            val (key, _) = INSPECT_KEYS[inspectIdx]
+                            inspectIdx = (inspectIdx + 1) % INSPECT_KEYS.size
+                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.inspectObject('$key');", null)
+                        },
+                        label = { Text(INSPECT_KEYS[inspectIdx].second, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SanctumMaroon,
+                            selectedLabelColor = BrightGold,
+                            containerColor = MidnightElevated.copy(alpha = 0.85f),
+                            labelColor = BrightGold
+                        ),
+                        modifier = Modifier.testTag("temple_inspect_button")
+                    )
+
                     FilterChip(
                         selected = showWalkPad,
                         onClick = { showWalkPad = !showWalkPad },
@@ -633,7 +727,7 @@ fun VirtualTempleScreen(
             containerColor = MidnightElevated,
             title = {
                 Text(
-                    text = "Virtual Murugan Temple 4.1 (glTF 2.0 PBR)",
+                    text = "Virtual Murugan Temple 4.2 (glTF 2.0 PBR)",
                     style = MaterialTheme.typography.headlineMedium,
                     color = AntiqueGold
                 )
@@ -641,12 +735,12 @@ fun VirtualTempleScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Asset-based 3D PBR architecture streaming 5 bundled glTF 2.0 binary (.glb) models (23,992 unique triangles with embedded PNG base-color, tangent-space normal, and metallic-roughness maps): Sanctum Vel & Shanmukha Prabhavali, Carved Teak Twin Doors & Chola Bell, Brass Kuthuvilakku Oil Lamps, Vijayanagara Mandapam Pillars, and a 7-tier Dravidian Rajagopuram, rendered via Cook-Torrance GGX PBR with GPU quality tiers and automatic 2D fallback.",
+                        text = "Asset-based 3D PBR architecture streaming 7 bundled glTF 2.0 binary (.glb) models (34,726 unique triangles with 57 embedded 256×256 PNG base-color, tangent-space normal, and metallic-roughness maps): Sanctum Vel with Shanmukha & Mayura Auras, Carved Teak Twin Doors & Chola Bell, Brass Kuthuvilakku Lamps, Vijayanagara Pillars, Mandapam Thoranam & Swaying Garlands, 7-Tier Rajagopuram, and Theppakulam Lotus Pavilion & Sacred Grove. Rendered via WebGL 2.0 (with WebGL 1.0 fallback) Cook-Torrance GGX PBR, volumetric sun shafts, 5 sacred temple environments, and automatic 2D fallback.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Authenticity Notice: All bundled .glb models are original devotional architectural CAD reconstructions—not photographic scans of copyrighted temple idols or live sanctum cameras. Use Live Darshan for official temple portals.",
+                        text = "Authenticity Notice: All bundled .glb models are original devotional architectural CAD reconstructions (CC0-1.0, full attribution in assets/models/manifest.json)—not photographic scans of copyrighted temple idols or live sanctum cameras. Use Live Darshan for official temple portals.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

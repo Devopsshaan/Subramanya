@@ -79,6 +79,7 @@ import com.example.ui.theme.MidnightElevated
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.PeacockEmerald
 import com.example.ui.theme.PeacockLight
+import com.example.ui.theme.SaffronFlame
 import com.example.ui.theme.SanctumMaroon
 import com.example.viewmodel.StreamCheckStatus
 
@@ -97,9 +98,15 @@ fun LiveDarshanScreen(
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf("All") }
     var embeddedChannel by remember { mutableStateOf<LiveDarshanChannel?>(null) }
+    var recentChannelIds by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val openChannelInApp: (LiveDarshanChannel) -> Unit = { ch ->
+        recentChannelIds = (listOf(ch.id) + recentChannelIds.filterNot { it == ch.id }).take(4)
+        embeddedChannel = ch
+    }
 
     val categories = remember(channels) {
-        listOf("All", "Favourites", "Live / Archive", "Arupadai Veedu") +
+        listOf("All", "Favourites", "Live Now", "Recorded Archive", "Arupadai Veedu") +
             channels.map { it.category }.distinct().filterNot { it == "Arupadai Veedu" }
     }
 
@@ -107,10 +114,11 @@ fun LiveDarshanScreen(
         when (selectedCategory) {
             "All" -> channels
             "Favourites" -> channels.filter { it.id in favoriteStreamIds }
-            "Live / Archive" -> channels.filter {
-                it.status == StreamAvailabilityStatus.LIVE ||
-                    it.status == StreamAvailabilityStatus.RECORDED ||
-                    YouTubeLiveDiscoveryService.extractYouTubeVideoId(it.videoId) != null
+            "Live Now" -> channels.filter {
+                it.status == StreamAvailabilityStatus.LIVE || it.status == StreamAvailabilityStatus.UPCOMING
+            }
+            "Recorded Archive" -> channels.filter {
+                it.status == StreamAvailabilityStatus.RECORDED || it.hasRecordings
             }
             "Arupadai Veedu" -> channels.filter {
                 it.category.contains("Arupadai", ignoreCase = true) ||
@@ -307,7 +315,7 @@ fun LiveDarshanScreen(
         item {
             Column {
                 Text(
-                    text = "LIVE DARSHAN 4.0 · 12 MURUGAN SHRINES",
+                    text = "LIVE DARSHAN 4.2 · 12 MURUGAN SHRINES",
                     style = MaterialTheme.typography.labelMedium,
                     color = AntiqueGold
                 )
@@ -326,11 +334,50 @@ fun LiveDarshanScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.3f), MaterialTheme.shapes.medium)
                 ) {
                     Text(
-                        text = "Authenticity Policy 4.0: Zero search redirects or fabricated LIVE badges. Admin-verified YouTube streams play via privacy-enhanced embeds; all other shrines open their official HR&CE or Temple Trust portal with real-time reachability checks.",
+                        text = "Authenticity Policy 4.2: Zero search redirects or fabricated LIVE badges. Verified YouTube broadcasts & recorded archives play via privacy-enhanced embeds backed by server discovery; all other shrines open their official HR&CE or Temple Trust portal with real-time reachability checks.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+            }
+        }
+
+        if (recentChannelIds.isNotEmpty()) {
+            item {
+                val recentList = recentChannelIds.mapNotNull { id -> channels.firstOrNull { it.id == id } }
+                if (recentList.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "RECENTLY OPENED STREAMS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PeacockLight
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            recentList.forEach { recent ->
+                                Surface(
+                                    onClick = { openChannelInApp(recent) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MidnightElevated,
+                                    modifier = Modifier
+                                        .border(1.dp, AntiqueGold.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                        .testTag("recent_stream_${recent.id}")
+                                ) {
+                                    Text(
+                                        text = "${recent.templeName.take(22)} · ${recent.status.badgeText}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrightGold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -403,7 +450,7 @@ fun LiveDarshanScreen(
                     onToggleFavorite = { onToggleFavorite(channel.id) },
                     onToggleAlert = { onToggleTempleAlert(channel.id) },
                     onVerify = { onVerifyPortal(channel) },
-                    onOpenInApp = { embeddedChannel = channel },
+                    onOpenInApp = { openChannelInApp(channel) },
                     onOpenExternal = {
                         runCatching {
                             context.startActivity(
@@ -456,9 +503,13 @@ private fun LiveDarshanCard(
                     StreamAvailabilityStatus.UPCOMING -> AntiqueGold
                     StreamAvailabilityStatus.OFFLINE -> CarvedGranite
                     StreamAvailabilityStatus.RECORDED -> SanctumMaroon
+                    StreamAvailabilityStatus.VERIFICATION_REQUIRED -> SaffronFlame
                     StreamAvailabilityStatus.SOURCE_UNAVAILABLE -> Color(0xFF455A64)
                 }
-                val badgeFg = if (channel.status == StreamAvailabilityStatus.UPCOMING) MidnightNavy else Color.White
+                val badgeFg = if (
+                    channel.status == StreamAvailabilityStatus.UPCOMING ||
+                    channel.status == StreamAvailabilityStatus.VERIFICATION_REQUIRED
+                ) MidnightNavy else Color.White
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),

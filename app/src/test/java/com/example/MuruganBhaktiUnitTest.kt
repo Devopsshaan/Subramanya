@@ -16,8 +16,10 @@ import com.example.data.StreamAvailabilityStatus
 import com.example.data.SubscriptionTier
 import com.example.data.YouTubeLiveDiscoveryService
 import com.example.viewmodel.AiModelRegistry
+import com.example.viewmodel.AiStudyMode
 import com.example.viewmodel.AiUsageTracker
 import com.example.viewmodel.DataUiState
+import com.example.viewmodel.HinduAiAssistantViewModel
 import com.example.viewmodel.MuruganViewModel
 import com.google.firebase.ai.type.ThinkingLevel
 import kotlinx.coroutines.Dispatchers
@@ -38,9 +40,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MuruganBhaktiUnitTest {
@@ -415,13 +423,15 @@ class MuruganBhaktiUnitTest {
     }
 
     @Test
-    fun `all 5 bundled temple GLB binaries are spec-compliant glTF 2_0 assets with embedded PBR textures`() {
+    fun `J3 all 7 bundled v4_2 temple GLB binaries are spec-compliant glTF 2_0 assets with embedded PBR textures and CC0 manifest`() {
         val expectedGlbs = listOf(
             "models/sanctum_vel_murti.glb",
             "models/rajagopuram.glb",
             "models/temple_doors_bell.glb",
             "models/brass_kuthuvilakku.glb",
-            "models/carved_pillar.glb"
+            "models/carved_pillar.glb",
+            "models/garland_mandapam_arch.glb",
+            "models/temple_banyan_lotus_pond.glb"
         )
         var totalBytes = 0L
         expectedGlbs.forEach { relPath ->
@@ -445,26 +455,41 @@ class MuruganBhaktiUnitTest {
             assertTrue("Missing meshes in $relPath", jsonText.contains("\"meshes\""))
             assertTrue("Missing PBR materials in $relPath", jsonText.contains("\"pbrMetallicRoughness\""))
             assertTrue("Missing embedded PNG textures in $relPath", jsonText.contains("\"image/png\""))
+            if (relPath.endsWith("sanctum_vel_murti.glb")) {
+                assertTrue("Expected MayuraVahanaAura node in sanctum GLB", jsonText.contains("MayuraVahanaAura"))
+            }
         }
-        assertTrue("Expected > 1 MB of real bundled GLB assets, got $totalBytes", totalBytes > 1_000_000L)
+        assertTrue("Expected > 3 MB of real bundled v4.2 GLB assets, got $totalBytes", totalBytes > 3_000_000L)
 
         val manifestFile = resolveAssetFile("models/manifest.json")
         val manifest = manifestFile.readText()
         assertTrue(manifest.contains("sanctum_vel_murti.glb"))
         assertTrue(manifest.contains("rajagopuram.glb"))
+        assertTrue(manifest.contains("garland_mandapam_arch.glb"))
+        assertTrue(manifest.contains("temple_banyan_lotus_pond.glb"))
+        assertTrue(manifest.contains("CC0-Compatible"))
+        assertTrue(manifest.contains("authenticityDisclosure"))
+        assertTrue(manifest.contains("34726"))
+        assertTrue(manifest.contains("4.2"))
     }
 
     @Test
-    fun `temple3d html renderer parses binary GLB assets, streams by priority, enforces GPU tiers, and obeys strict GLSL ES 1_00`() {
+    fun `J3 temple3d v4_2 html renderer supports WebGL2 fallback, 7 GLB streaming, 5 sacred environments, 3 deity modes, volumetric light, and object inspection`() {
         val html = resolveAssetFile("temple3d.html").readText()
 
+        assertTrue("Expected WebGL2 + WebGL1 fallback initialization", html.contains("getContext('webgl2'") && html.contains("getContext('webgl'"))
         assertTrue("Expected binary GLB 2.0 parser", html.contains("parseAndUploadGLB"))
         assertTrue("Expected progressive asset streamer", html.contains("streamAssets"))
+        assertTrue("Expected all 7 GLB models referenced", html.contains("garland_mandapam_arch.glb") && html.contains("temple_banyan_lotus_pond.glb"))
         assertTrue("Expected GPU quality tier API", html.contains("setQuality"))
         assertTrue("Expected Cook-Torrance GGX shader", html.contains("D_GGX") && html.contains("G_SchlickGGX"))
-        assertTrue("Expected AndroidTempleBridge progress hook", html.contains("AndroidTempleBridge"))
+        assertTrue("Expected AndroidTempleBridge progress & inspection hooks", html.contains("AndroidTempleBridge") && html.contains("onObjectInspected"))
         assertTrue("Expected twin sanctum door animation API", html.contains("toggleDoors"))
-        assertTrue("Expected environment switcher API", html.contains("setEnvironment"))
+        assertTrue("Expected 5 sacred environment themes", html.contains("PALANI") && html.contains("TIRUCHENDUR") && html.contains("THIRUPARANKUNDRAM") && html.contains("PAZHAMUDIRCHOLAI"))
+        assertTrue("Expected 3 deity display modes", html.contains("setDeityMode") && html.contains("SHANMUKHA") && html.contains("MAYURA"))
+        assertTrue("Expected cinematic gate entrance dolly", html.contains("enterFromGate"))
+        assertTrue("Expected object inspection API", html.contains("inspectObject"))
+        assertTrue("Expected volumetric sunlight shafts, clouds, and soaring birds", html.contains("rayProg") && html.contains("cloudMask") && html.contains("meshBirdWing"))
         assertTrue("Expected walk locomotion API", html.contains("stepForward"))
         assertFalse("GLSL ES 1.00 forbids mat3(uModel) constructor", html.contains("mat3(uModel)"))
         assertFalse("GLSL ES 1.00 without OES_standard_derivatives forbids dFdx", html.contains("dFdx("))
@@ -598,5 +623,153 @@ class MuruganBhaktiUnitTest {
         assertEquals(SubscriptionTier.FREE, SubscriptionTier.fromRaw("LEGACY_TIER"))
         assertEquals(SubscriptionTier.ANNUAL, SubscriptionTier.fromRaw("ANNUAL"))
         assertEquals(SubscriptionTier.FAMILY, SubscriptionTier.fromRaw("FAMILY"))
+    }
+
+    @Test
+    fun `J4 local HTTP ServerSocket verifies Live Darshan discovery bearer auth, LIVE, RECORDED, VERIFICATION_REQUIRED, and HTTP 503 fallback`() = runTest {
+        val fallbackChannel = MuruganCatalog.liveDarshanChannels.first()
+
+        suspend fun runAgainstLocalHttp(
+            statusCode: Int,
+            jsonBody: String,
+            token: String? = "test_firebase_jwt_123"
+        ): Pair<String, com.example.data.YouTubeDiscoveryResult> {
+            val capturedAuth = AtomicReference("")
+            val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            val port = server.localPort
+            val worker = thread(start = true) {
+                server.use { ss ->
+                    ss.soTimeout = 5_000
+                    ss.accept().use { sock ->
+                        val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                        var line = reader.readLine()
+                        while (!line.isNullOrEmpty()) {
+                            if (line.startsWith("Authorization:", ignoreCase = true)) {
+                                capturedAuth.set(line.substringAfter(":").trim())
+                            }
+                            line = reader.readLine()
+                        }
+                        val bodyBytes = jsonBody.toByteArray(Charsets.UTF_8)
+                        val response = buildString {
+                            append("HTTP/1.1 $statusCode OK\r\n")
+                            append("Content-Type: application/json\r\n")
+                            append("Content-Length: ${bodyBytes.size}\r\n")
+                            append("Connection: close\r\n\r\n")
+                        }
+                        sock.getOutputStream().write(response.toByteArray(Charsets.UTF_8))
+                        sock.getOutputStream().write(bodyBytes)
+                        sock.getOutputStream().flush()
+                    }
+                }
+            }
+            val result = YouTubeLiveDiscoveryService.executeDiscoveryRequestForTest(
+                url = "http://127.0.0.1:$port/discoverLiveDarshan?channelId=UC1234567890abcdefghijkl",
+                channel = fallbackChannel,
+                firebaseIdToken = token
+            )
+            worker.join(3_000)
+            return capturedAuth.get() to result
+        }
+
+        // 1) LIVE with Bearer token propagation
+        val (authHeader, liveResult) = runAgainstLocalHttp(
+            200,
+            """{"status":"LIVE","videoId":"dQw4w9WgXcQ","message":"Palani Evening Deeparadhana Live"}"""
+        )
+        assertEquals("Bearer test_firebase_jwt_123", authHeader)
+        assertEquals(StreamAvailabilityStatus.LIVE, liveResult.status)
+        assertEquals("dQw4w9WgXcQ", liveResult.discoveredVideoId)
+        assertTrue(liveResult.authorizedEmbedUrl!!.contains("youtube-nocookie.com/embed/dQw4w9WgXcQ"))
+
+        // 2) RECORDED archive strictly preserved (never promoted to LIVE)
+        val (_, recordedResult) = runAgainstLocalHttp(
+            200,
+            """{"status":"RECORDED","videoId":"dQw4w9WgXcQ","message":"Recorded archive video"}"""
+        )
+        assertEquals(StreamAvailabilityStatus.RECORDED, recordedResult.status)
+        assertEquals("dQw4w9WgXcQ", recordedResult.discoveredVideoId)
+
+        // 3) VERIFICATION_REQUIRED preserved honestly
+        val (_, verifyReqResult) = runAgainstLocalHttp(
+            200,
+            """{"status":"VERIFICATION_REQUIRED","videoId":"","message":"Pending HR&CE verification"}"""
+        )
+        assertEquals(StreamAvailabilityStatus.VERIFICATION_REQUIRED, verifyReqResult.status)
+
+        // 4) Backend HTTP 503 safely degrades to SOURCE_UNAVAILABLE
+        val (_, errorResult) = runAgainstLocalHttp(503, """{"error":"Upstream unavailable"}""")
+        assertEquals(StreamAvailabilityStatus.SOURCE_UNAVAILABLE, errorResult.status)
+        assertFalse(errorResult.reachable)
+    }
+
+    @Test
+    fun `J5 AI LRU cache key normalizes queries, tracks cacheHits, and toggles continuous voice auto-speak`() {
+        val aiVm = HinduAiAssistantViewModel()
+        assertFalse(aiVm.voiceAutoSpeak.value)
+        aiVm.toggleVoiceAutoSpeak()
+        assertTrue(aiVm.voiceAutoSpeak.value)
+        aiVm.toggleVoiceAutoSpeak()
+        assertFalse(aiVm.voiceAutoSpeak.value)
+
+        val key1 = aiVm.buildResponseCacheKey(
+            AiStudyMode.ASK,
+            AppLanguage.TAMIL,
+            AiModelRegistry.SCHOLARLY_PRO.modelId,
+            "  What is   Kanda Sashti Kavasam? "
+        )
+        val key2 = aiVm.buildResponseCacheKey(
+            AiStudyMode.ASK,
+            AppLanguage.TAMIL,
+            AiModelRegistry.SCHOLARLY_PRO.modelId,
+            "what is kanda sashti kavasam?"
+        )
+        assertEquals("Normalized queries must share the same cache key", key1, key2)
+
+        val tracker = AiUsageTracker()
+        tracker.recordCacheHit()
+        tracker.recordCacheHit()
+        assertEquals(2, tracker.snapshot(AiModelRegistry.SCHOLARLY_PRO).cacheHits)
+    }
+
+    @Test
+    fun `J9 family routines, temple seva catalog, and festival calendar are populated and respectful`() {
+        assertTrue("Expected at least 3 family devotional routines", MuruganCatalog.familyRoutines.size >= 3)
+        MuruganCatalog.familyRoutines.forEach { routine ->
+            assertTrue(routine.title.isNotBlank())
+            assertTrue(routine.steps.isNotEmpty())
+        }
+        assertTrue("Expected temple seva catalog entries", MuruganCatalog.templeSevaOptions.isNotEmpty())
+        MuruganCatalog.templeSevaOptions.forEach { seva ->
+            assertTrue(seva.officialPortalUrl.startsWith("https://"))
+        }
+        assertTrue("Expected festival calendar entries", MuruganCatalog.festivalCalendar.size >= 5)
+        MuruganCatalog.festivalCalendar.forEach { fest ->
+            assertTrue(fest.name.isNotBlank())
+            assertTrue(fest.significance.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `J10 entitlement resolver denies PAUSED and REFUNDED Google Play states`() {
+        val now = 1_750_000_000_000L
+        listOf("PAUSED", "REFUNDED", "REVOKED", "ON_HOLD").forEach { inactiveStatus ->
+            val resolved = EntitlementResolver.resolve(
+                serverEntitlements = listOf(
+                    ServerSubscriptionEntitlement(
+                        id = PlayBillingProductIds.ANNUAL_SUB,
+                        planId = "ANNUAL",
+                        productId = PlayBillingProductIds.ANNUAL_SUB,
+                        status = inactiveStatus,
+                        provider = "GOOGLE_PLAY",
+                        verifiedServerSide = true,
+                        expiresAtMillis = now + 86_400_000L
+                    )
+                ),
+                clientProfileTierRaw = "FREE",
+                nowMillis = now
+            )
+            assertEquals("Status $inactiveStatus must NOT grant active paid access", SubscriptionTier.FREE, resolved.effectiveTier)
+            assertFalse(resolved.isProductionVerified)
+        }
     }
 }

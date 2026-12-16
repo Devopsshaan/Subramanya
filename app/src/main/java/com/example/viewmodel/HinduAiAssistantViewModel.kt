@@ -117,6 +117,7 @@ data class AiUsageStats(
     val maxSessionQueries: Int = 40,
     val estimatedTokens: Int = 0,
     val estimatedCostMicrosUsd: Long = 0L,
+    val cacheHits: Int = 0,
     val activeModelLabel: String = AiModelRegistry.SCHOLARLY_PRO.label,
     val activeModelId: String = AiModelRegistry.SCHOLARLY_PRO.modelId,
     val rateLimitNotice: String? = null
@@ -134,6 +135,11 @@ class AiUsageTracker(
     private var totalQueries = 0
     private var totalEstimatedTokens = 0
     private var totalEstimatedCostMicrosUsd = 0L
+    private var totalCacheHits = 0
+
+    fun recordCacheHit() {
+        totalCacheHits += 1
+    }
 
     fun checkAndRecordRequest(promptChars: Int, modelConfig: AiModelConfig = AiModelRegistry.SCHOLARLY_PRO): String? {
         val now = clockMs()
@@ -165,6 +171,7 @@ class AiUsageTracker(
         maxSessionQueries = maxPerSession,
         estimatedTokens = totalEstimatedTokens,
         estimatedCostMicrosUsd = totalEstimatedCostMicrosUsd,
+        cacheHits = totalCacheHits,
         activeModelLabel = activeModel.label,
         activeModelId = activeModel.modelId,
         rateLimitNotice = notice
@@ -209,14 +216,22 @@ sealed interface AdminDraftUiState {
 
 class HinduAiAssistantViewModel : ViewModel() {
 
+    private data class CachedAiReply(
+        val replyText: String,
+        val retrievedSources: List<String>
+    )
+
     private val usageTracker = AiUsageTracker()
     private val modelCache = mutableMapOf<String, GenerativeModel>()
     private val studioModelCache = mutableMapOf<String, GenerativeModel>()
+    private val responseLruCache = object : LinkedHashMap<String, CachedAiReply>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAiReply>?): Boolean = size > 25
+    }
 
     private val sharedSystemInstruction: Content = content {
         text(
             """
-            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti 4.0 devotional application.
+            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti 4.2 devotional application.
             Your domain covers Lord Subramanya Swamy (Murugan / Skanda / Kartikeya), the Six Arupadai Veedu, Kanda Sashti Kavasam, Thiruppugazh, Subramanya Bhujangam, Tirumurugatruppadai, Skanda Purana, Shiva Purana, Bhagavata Purana, Bhagavad Gita, Ramayana, Mahabharata, Agamic worship, and Hindu festivals.
 
             Mandatory citation & scholarly honesty rules:
@@ -298,6 +313,23 @@ class HinduAiAssistantViewModel : ViewModel() {
     private val _adminDraftState = MutableStateFlow<AdminDraftUiState>(AdminDraftUiState.Idle)
     val adminDraftState: StateFlow<AdminDraftUiState> = _adminDraftState.asStateFlow()
 
+    private val _voiceAutoSpeak = MutableStateFlow(false)
+    val voiceAutoSpeak: StateFlow<Boolean> = _voiceAutoSpeak.asStateFlow()
+
+    fun toggleVoiceAutoSpeak() {
+        _voiceAutoSpeak.value = !_voiceAutoSpeak.value
+    }
+
+    internal fun buildResponseCacheKey(
+        mode: AiStudyMode,
+        language: AppLanguage,
+        modelId: String,
+        question: String
+    ): String {
+        val norm = question.trim().lowercase().replace(Regex("\\s+"), " ")
+        return "${mode.name}|${language.name}|$modelId|$norm"
+    }
+
     fun setCloudUsageRecorder(recorder: ((modelId: String, tokens: Long, costMicrosUsd: Long) -> Unit)?) {
         cloudUsageRecorder = recorder
     }
@@ -363,6 +395,32 @@ class HinduAiAssistantViewModel : ViewModel() {
         }
 
         val activeModel = _selectedModel.value
+        val mode = _studyMode.value
+        val cacheKey = buildResponseCacheKey(mode, language, activeModel.modelId, question)
+        val cached = responseLruCache[cacheKey]
+        if (cached != null) {
+            usageTracker.recordCacheHit()
+            _usageStats.value = usageTracker.snapshot(activeModel, null)
+            val nowMs = System.currentTimeMillis()
+            val userTurn = ChatTurn(
+                id = "u_$nowMs",
+                isUser = true,
+                text = question,
+                modeLabel = mode.label
+            )
+            val modelTurn = ChatTurn(
+                id = "m_${nowMs + 1}",
+                isUser = false,
+                text = cached.replyText,
+                questionForSave = "[${mode.label}] $question",
+                modeLabel = "${mode.label} · Cached",
+                retrievedSources = cached.retrievedSources
+            )
+            _messages.value = _messages.value + userTurn + modelTurn
+            _uiState.value = AiAssistantUiState.Idle
+            return
+        }
+
         val limitError = usageTracker.checkAndRecordRequest(question.length, activeModel)
         if (limitError != null) {
             _usageStats.value = usageTracker.snapshot(activeModel, limitError)
@@ -371,7 +429,6 @@ class HinduAiAssistantViewModel : ViewModel() {
         }
         _usageStats.value = usageTracker.snapshot(activeModel, null)
 
-        val mode = _studyMode.value
         val passages = HinduKnowledgeCorpus.retrieveRelevantPassages(
             query = question,
             extraSources = dynamicKnowledgeSources,
@@ -421,6 +478,7 @@ class HinduAiAssistantViewModel : ViewModel() {
                 }
 
                 if (replyText.isNotBlank()) {
+                    responseLruCache[cacheKey] = CachedAiReply(replyText, sourceLabels)
                     val (respTokens, respCostMicros) = usageTracker.recordResponseChars(replyText.length, activeModel)
                     val promptTokens = (composedPrompt.length / 4).coerceAtLeast(12)
                     val promptCostMicros = ((promptTokens * activeModel.estimatedMicrosUsdPer1kTokens) / 1000L).coerceAtLeast(1L)

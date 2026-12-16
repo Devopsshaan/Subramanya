@@ -889,6 +889,7 @@ private fun AdminStudioScreen(
     val draftState by aiViewModel.adminDraftState.collectAsState()
     var activeTab by remember { mutableStateOf(AdminStudioTab.STUDIO) }
     var selectedType by remember { mutableStateOf(AdminContentType.LIVE_STREAM) }
+    var studioLanguage by remember { mutableStateOf(AppLanguage.ENGLISH) }
     var aiTopic by remember { mutableStateOf("") }
     var lastGeneratedPackage by remember { mutableStateOf<AdminAiDraft?>(null) }
 
@@ -956,7 +957,7 @@ private fun AdminStudioScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Profile", tint = AntiqueGold)
                 }
                 Column {
-                    Text("ADMIN DASHBOARD 4.0", style = MaterialTheme.typography.labelSmall, color = PeacockLight)
+                    Text("ADMIN DASHBOARD 4.2", style = MaterialTheme.typography.labelSmall, color = PeacockLight)
                     Text("AI Content Studio & Governance", style = MaterialTheme.typography.headlineSmall, color = BrightGold)
                 }
             }
@@ -996,7 +997,7 @@ private fun AdminStudioScreen(
 
         when (activeTab) {
             AdminStudioTab.STUDIO -> {
-                // Gemini Structured AI Studio 4.0 Package Generator
+                // Gemini Structured AI Studio 4.2 Multilingual Package Generator
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.large,
@@ -1009,13 +1010,33 @@ private fun AdminStudioScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.AutoAwesome, null, tint = PeacockLight, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("AI Production Studio 4.0 (Structured JSON)", style = MaterialTheme.typography.titleSmall, color = BrightGold)
+                                Text("AI Production Studio 4.2 (Structured JSON)", style = MaterialTheme.typography.titleSmall, color = BrightGold)
                             }
                             Text(
-                                text = "Generates catalog metadata, video script, storyboard scenes, subtitles, narration cue, and scripture quiz. Human approval is enforced before public release.",
+                                text = "Generates catalog metadata, video script, storyboard scenes, subtitles, narration cue, and scripture quiz in 6 Indian languages. Human approval is enforced before public release.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AppLanguage.entries.forEach { lang ->
+                                    FilterChip(
+                                        selected = studioLanguage == lang,
+                                        onClick = { studioLanguage = lang },
+                                        label = { Text(lang.nativeLabel, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = AntiqueGold,
+                                            selectedLabelColor = MidnightNavy,
+                                            containerColor = MidnightNavy,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                }
+                            }
                             OutlinedTextField(
                                 value = aiTopic,
                                 onValueChange = { aiTopic = it },
@@ -1025,7 +1046,7 @@ private fun AdminStudioScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Button(
-                                onClick = { aiViewModel.draftAdminContent(selectedType, aiTopic, AppLanguage.ENGLISH) },
+                                onClick = { aiViewModel.draftAdminContent(selectedType, aiTopic, studioLanguage) },
                                 enabled = aiTopic.isNotBlank() && draftState !is AdminDraftUiState.Loading,
                                 colors = ButtonDefaults.buttonColors(containerColor = PeacockEmerald, contentColor = BrightGold),
                                 modifier = Modifier.height(48.dp)
@@ -1037,7 +1058,7 @@ private fun AdminStudioScreen(
                                 } else {
                                     Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Generate Full AI Package")
+                                    Text("Generate ${studioLanguage.displayName} Package")
                                 }
                             }
                             if (draftState is AdminDraftUiState.Error) {
@@ -1057,6 +1078,9 @@ private fun AdminStudioScreen(
                                         Text(pkg.disclosureNote, style = MaterialTheme.typography.labelSmall, color = SaffronFlame)
                                         if (pkg.videoScript.isNotBlank()) {
                                             Text("Script: ${pkg.videoScript}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                        if (pkg.narrationScript.isNotBlank()) {
+                                            Text("Narration Cue: ${pkg.narrationScript}", style = MaterialTheme.typography.bodySmall, color = AntiqueGold)
                                         }
                                         if (pkg.storyboardScenes.isNotEmpty()) {
                                             Text("Storyboard:", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
@@ -1188,7 +1212,7 @@ private fun AdminStudioScreen(
                                             subtitle,
                                             description,
                                             category,
-                                            AppLanguage.ENGLISH,
+                                            studioLanguage,
                                             mediaUrl,
                                             if (publishImmediately && !aiAssistedFlag) "PUBLISHED" else "DRAFT",
                                             publishImmediately && !aiAssistedFlag,

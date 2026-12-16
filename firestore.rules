@@ -154,7 +154,7 @@ service cloud.firestore {
              (data.youtubeChannelId == '' || data.youtubeChannelId.matches('^UC[A-Za-z0-9_\\-]{22}$')) &&
              data.verifiedVideoId is string &&
              (data.verifiedVideoId == '' || data.verifiedVideoId.matches('^[A-Za-z0-9_\\-]{11}$')) &&
-             data.status is string && data.status in ['LIVE', 'UPCOMING', 'OFFLINE', 'RECORDED', 'SOURCE_UNAVAILABLE'] &&
+             data.status is string && data.status in ['LIVE', 'UPCOMING', 'OFFLINE', 'RECORDED', 'VERIFICATION_REQUIRED', 'SOURCE_UNAVAILABLE'] &&
              (data.status != 'LIVE' || data.verifiedVideoId != '') &&
              data.scheduledStartNote is string && data.scheduledStartNote.size() <= 180 &&
              data.officialPortalUrl is string && data.officialPortalUrl.size() <= 400 &&
@@ -279,6 +279,13 @@ service cloud.firestore {
       // Server-verified paid subscription entitlements (strictly read-only to clients)
       match /entitlements/{entitlementId} {
         allow get: if isValidId(userId) && isValidId(entitlementId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update, delete: if false;
+      }
+
+      // Immutable server-written subscription history ledger (strictly read-only to clients)
+      match /subscription_history/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create, update, delete: if false;
       }

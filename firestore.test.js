@@ -711,3 +711,82 @@ test("13. Full account deletion cleans all user-owned collections while blocking
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
 });
 
+test("14. Live Darshan status allows admin VERIFICATION_REQUIRED flag while blocking non-admin tampering", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  const verificationRequiredDoc = {
+    templeName: "Swamimalai Swaminatha Swamy Temple",
+    youtubeChannelId: "",
+    verifiedVideoId: "",
+    status: "VERIFICATION_REQUIRED",
+    scheduledStartNote: "Official YouTube channel ID pending HR&CE verification",
+    officialPortalUrl: "https://swamimalaimurugan.hrce.tn.gov.in/",
+    verifiedBy: CLAIM_ADMIN_UID,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(
+    adminDb.collection("live_channel_status").doc("stream_swamimalai").set(verificationRequiredDoc)
+  );
+  await assertSucceeds(
+    aliceDb.collection("live_channel_status").doc("stream_swamimalai").get()
+  );
+  await assertFails(
+    aliceDb.collection("live_channel_status").doc("stream_swamimalai").set({
+      ...verificationRequiredDoc,
+      verifiedBy: ALICE_UID,
+    })
+  );
+});
+
+test("15. Server-written subscription_history ledger is strictly read-only to owner and admins and isolated across users", async () => {
+  const ts = new Date(Date.now() - 3000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("subscription_history")
+      .doc("evt_play_1")
+      .set({
+        eventType: "PLAY_VERIFICATION_ACTIVE",
+        planId: "ANNUAL",
+        productId: "murugan_bhakti_premium_annual",
+        status: "ACTIVE",
+        provider: "GOOGLE_PLAY",
+        expiresAtMillis: Date.now() + 86_400_000,
+        createdAt: ts,
+      });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  // Owner and admin can read history
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("evt_play_1").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("subscription_history").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("subscription_history").get());
+
+  // Cross-user read denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("subscription_history").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("evt_play_1").get());
+
+  // Strictly read-only: owner AND admin client writes/updates/deletes MUST FAIL
+  const forgedEvent = {
+    eventType: "PLAY_VERIFICATION_ACTIVE",
+    planId: "FAMILY",
+    productId: "murugan_bhakti_family_annual",
+    status: "ACTIVE",
+    provider: "CLIENT_FORGED",
+    createdAt: ts,
+  };
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("forged").set(forgedEvent));
+  await assertFails(adminDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("forged").set(forgedEvent));
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("evt_play_1").update({ status: "REFUNDED" }));
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("evt_play_1").delete());
+  await assertFails(adminDb.collection("users").doc(ALICE_UID).collection("subscription_history").doc("evt_play_1").delete());
+});
+
+
