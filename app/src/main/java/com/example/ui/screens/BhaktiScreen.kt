@@ -96,7 +96,7 @@ import com.example.ui.theme.PeacockLight
 import com.example.ui.theme.SaffronFlame
 import com.example.ui.theme.SanctumMaroon
 import com.example.viewmodel.AiAssistantUiState
-import com.example.viewmodel.AiModelPreference
+import com.example.viewmodel.AiModelRegistry
 import com.example.viewmodel.AiStudyMode
 import com.example.viewmodel.DataUiState
 import com.example.viewmodel.HinduAiAssistantViewModel
@@ -984,7 +984,8 @@ private fun HinduAiAssistantSection(
     val messages by aiViewModel.messages.collectAsState()
     val uiState by aiViewModel.uiState.collectAsState()
     val activeMode by aiViewModel.studyMode.collectAsState()
-    val modelPref by aiViewModel.modelPreference.collectAsState()
+    val selectedModel by aiViewModel.selectedModel.collectAsState()
+    val usageStats by aiViewModel.usageStats.collectAsState()
     val audioState by audioEngine.state.collectAsState()
 
     var promptInput by remember { mutableStateOf("") }
@@ -1110,12 +1111,17 @@ private fun HinduAiAssistantSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiModelPreference.entries.forEach { pref ->
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiModelRegistry.allModels.forEach { cfg ->
                         FilterChip(
-                            selected = modelPref == pref,
-                            onClick = { aiViewModel.selectModelPreference(pref) },
-                            label = { Text(pref.label, style = MaterialTheme.typography.labelSmall) },
+                            selected = selectedModel.id == cfg.id,
+                            onClick = { aiViewModel.selectModelConfig(cfg) },
+                            label = { Text(cfg.label, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PeacockEmerald,
                                 selectedLabelColor = BrightGold,
@@ -1126,11 +1132,17 @@ private fun HinduAiAssistantSection(
                     }
                 }
                 if (messages.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(6.dp))
                     OutlinedButton(onClick = { aiViewModel.clearConversation() }) {
-                        Text("New Chat", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                        Text("New", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
                     }
                 }
             }
+            Text(
+                text = "Model: ${selectedModel.label} · Session ${usageStats.queriesUsed}/${usageStats.maxSessionQueries} queries · ~${usageStats.estimatedTokens} est. tokens",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         LazyColumn(
@@ -1152,13 +1164,13 @@ private fun HinduAiAssistantSection(
                                 Icon(Icons.Filled.AutoAwesome, null, tint = PeacockLight, modifier = Modifier.size(22.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Hindu Knowledge AI 3.0 · Verified RAG",
+                                    text = "Hindu Knowledge AI 4.0 · 16+ Verified RAG",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = BrightGold
                                 )
                             }
                             Text(
-                                text = "Grounded in verified Hindu scripture summaries (Skanda Purana, Tirumurugatruppadai, Thiruppugazh, Bhagavad Gita, Subramanya Bhujangam). Never fabricates verse numbers. Responds in ${language.displayName} (${language.nativeLabel}).",
+                                text = "Grounded in 16 verified Hindu scripture summaries plus Admin-curated temple texts (Skanda Purana, Shiva Purana, Bhagavata Purana, Tirumurugatruppadai, Thiruppugazh, Bhagavad Gita, Subramanya Bhujangam). Never fabricates verse numbers. Responds in ${language.displayName} (${language.nativeLabel}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

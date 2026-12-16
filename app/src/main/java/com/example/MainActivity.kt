@@ -217,15 +217,25 @@ private fun AuthenticatedMuruganApp(
     val aiViewModel: HinduAiAssistantViewModel = viewModel(key = "ai_$currentUserId")
 
     val profileState by mainViewModel.profileState.collectAsStateWithLifecycle()
+    val entitlements by mainViewModel.entitlementsState.collectAsStateWithLifecycle()
+    val billingNotice by mainViewModel.billingNotice.collectAsStateWithLifecycle()
     val journalState by mainViewModel.journalState.collectAsStateWithLifecycle()
     val savedAnswersState by mainViewModel.savedAnswersState.collectAsStateWithLifecycle()
     val bookingRequestsState by mainViewModel.bookingRequestsState.collectAsStateWithLifecycle()
     val publicContent by mainViewModel.publicPublishedContent.collectAsStateWithLifecycle()
     val adminContentState by mainViewModel.adminContentState.collectAsStateWithLifecycle()
     val adminAuditLogs by mainViewModel.adminAuditLogsState.collectAsStateWithLifecycle()
+    val aiKnowledgeSources by mainViewModel.aiKnowledgeSources.collectAsStateWithLifecycle()
+    val userSupportTickets by mainViewModel.userSupportTickets.collectAsStateWithLifecycle()
+    val allSupportTickets by mainViewModel.allSupportTickets.collectAsStateWithLifecycle()
+    val announcements by mainViewModel.announcementsState.collectAsStateWithLifecycle()
     val isAdmin by mainViewModel.isAdmin.collectAsStateWithLifecycle()
     val streamChecks by mainViewModel.streamChecks.collectAsStateWithLifecycle()
     val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
+
+    LaunchedEffect(aiKnowledgeSources) {
+        aiViewModel.updateDynamicKnowledgeSources(aiKnowledgeSources)
+    }
 
     var currentTab by remember { mutableStateOf(MainDestination.HOME) }
     var exploreInitialTab by remember { mutableStateOf(ExploreSubTab.ARUPADAI) }
@@ -449,7 +459,8 @@ private fun AuthenticatedMuruganApp(
                                         currentTab = MainDestination.BHAKTI
                                     },
                                     onOpenProfile = { currentTab = MainDestination.PROFILE },
-                                    onOpenLanguagePicker = { showLanguageDialog = true }
+                                    onOpenLanguagePicker = { showLanguageDialog = true },
+                                    announcements = announcements
                                 )
 
                                 MainDestination.LIVE -> LiveDarshanScreen(
@@ -457,7 +468,10 @@ private fun AuthenticatedMuruganApp(
                                     favoriteStreamIds = activeProfile.favoriteStreamIds,
                                     streamChecks = streamChecks,
                                     onToggleFavorite = mainViewModel::toggleFavoriteStream,
-                                    onVerifyPortal = mainViewModel::verifyStreamPortal
+                                    onVerifyPortal = mainViewModel::verifyStreamPortal,
+                                    alertTempleIds = activeProfile.subscribedAlertTempleIds,
+                                    onToggleTempleAlert = mainViewModel::toggleTempleAlert,
+                                    reducedMotion = activeProfile.reducedMotionEnabled
                                 )
 
                                 MainDestination.EXPLORE -> ExploreScreen(
@@ -498,15 +512,36 @@ private fun AuthenticatedMuruganApp(
                                     isAdmin = isAdmin,
                                     profile = activeProfile,
                                     billingGateway = mainViewModel.billingGateway,
+                                    serverEntitlements = entitlements,
+                                    billingNotice = billingNotice,
                                     savedAnswersState = savedAnswersState,
+                                    userSupportTickets = userSupportTickets,
                                     adminContentState = adminContentState,
                                     adminAuditLogs = adminAuditLogs,
+                                    aiKnowledgeSources = aiKnowledgeSources,
+                                    allSupportTickets = allSupportTickets,
+                                    announcements = announcements,
                                     aiViewModel = aiViewModel,
                                     onSelectLanguage = mainViewModel::setLanguage,
                                     onSetPersonalization = mainViewModel::setPersonalizationEnabled,
                                     onSetReducedMotion = mainViewModel::setReducedMotionEnabled,
-                                    onDeleteAllUserData = { mainViewModel.deleteAllMyData() },
+                                    onDeleteAllUserData = { deleteAuth ->
+                                        mainViewModel.deleteAllMyData(deleteAuthAccount = deleteAuth) {
+                                            if (deleteAuth && !isGuestMode) {
+                                                signOutUser(credentialManager, scope)
+                                            }
+                                        }
+                                    },
                                     onUpdateSubscription = mainViewModel::updateSubscriptionTier,
+                                    onRestorePurchases = mainViewModel::restorePurchases,
+                                    onCancelSubscription = mainViewModel::cancelSubscription,
+                                    onSimulatePaymentFailure = { mainViewModel.simulatePaymentFailure() },
+                                    onSubmitSupportTicket = mainViewModel::submitSupportTicket,
+                                    onResolveSupportTicket = mainViewModel::resolveSupportTicket,
+                                    onAddKnowledgeSource = mainViewModel::addAiKnowledgeSource,
+                                    onDeleteKnowledgeSource = mainViewModel::deleteAiKnowledgeSource,
+                                    onPublishAnnouncement = mainViewModel::publishAnnouncement,
+                                    onDeleteAnnouncement = mainViewModel::deleteAnnouncement,
                                     onDeleteSavedAnswer = mainViewModel::deleteSavedAnswer,
                                     onPublishAdminContent = mainViewModel::publishAdminContent,
                                     onApproveAdminContent = mainViewModel::approveAdminContent,

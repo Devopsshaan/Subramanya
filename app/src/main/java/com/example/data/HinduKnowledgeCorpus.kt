@@ -124,10 +124,67 @@ object HinduKnowledgeCorpus {
             keywords = listOf("valli", "deivanai", "devasena", "iccha", "kriya", "jnana", "consorts", "wedding", "thirukalyanam", "kurinji"),
             primarySummary = "Lord Murugan is traditionally depicted between Valli (raised among the forest Kuravar community) and Deivanai (celestial daughter of Indra). Together with Murugan's Vel, they embody the threefold divine powers.",
             traditionalCommentary = "Shaiva Siddhanta interprets Valli as Iccha Shakti (power of heartfelt longing and devotion), Deivanai as Kriya Shakti (power of righteous action), and the Vel as Jnana Shakti (power of pure wisdom)."
+        ),
+        KnowledgePassage(
+            id = "rag_shiva_purana_kumara",
+            scripture = "Shiva Purana (Rudra Samhita — Kumara Khanda)",
+            tradition = "Shaiva Puranic Tradition",
+            topic = "Kartikeya (Kumara) & Victory over Tarakasura",
+            keywords = listOf("shiva", "purana", "kumara", "khanda", "tarakasura", "rudra", "samhita", "ganesha", "pradakshina", "kailasa"),
+            primarySummary = "The Kumara Khanda of the Shiva Purana narrates the divine emergence of Kartikeya to restore cosmic order and defeat Tarakasura, as well as the cherished episode of Ganesha and Kartikeya circumambulating Shiva and Parvati.",
+            traditionalCommentary = "Puranic commentators highlight Kartikeya's swiftness, valor, and filial devotion alongside Ganesha's contemplative insight that honoring one's parents encompasses the whole cosmos."
+        ),
+        KnowledgePassage(
+            id = "rag_bhagavata_bhakti",
+            scripture = "Srimad Bhagavata Purana (Navavidha Bhakti)",
+            tradition = "Pan-Hindu Bhakti & Vedanta",
+            topic = "Ninefold Devotion (Navavidha Bhakti) & Spiritual Ethics",
+            keywords = listOf("bhagavata", "purana", "navavidha", "bhakti", "prahlada", "sravanam", "kirtanam", "smaranam", "archanam", "vandanam", "seva"),
+            primarySummary = "Srimad Bhagavata Purana outlines nine classic paths of bhakti: Sravanam (listening), Kirtanam (singing praise), Smaranam (remembrance), Padasevanam (service), Archanam (worship), Vandanam (reverence), Dasyam (humble dedication), Sakhyam (divine friendship), and Atmanivedanam (complete surrender).",
+            traditionalCommentary = "These nine limbs appear vibrantly across Murugan worship—from listening to Thiruppugazh and chanting Kavasam to lighting temple lamps and serving pilgrims."
+        ),
+        KnowledgePassage(
+            id = "rag_kukke_marudhamalai",
+            scripture = "Sahyadri Khanda (Skanda Purana) & Kongu Nadu Sthala Puranas",
+            tradition = "Karnataka & Tamil Nadu Temple History",
+            topic = "Kukke Subramanya, Marudhamalai, Batu Caves & Global Murugan Shrines",
+            keywords = listOf("kukke", "subramanya", "marudhamalai", "siddhar", "pambatti", "batu", "caves", "malaysia", "nallur", "singapore", "karnataka", "vasuki"),
+            primarySummary = "Beyond the Six Arupadai Veedu, revered shrines such as Kukke Subramanya in Karnataka (associated with Naga king Vasuki's refuge under Subramanya), Marudhamalai near Coimbatore (associated with Pambatti Siddhar), Nallur Kandaswamy in Jaffna, and Batu Caves in Malaysia sustain vibrant living traditions.",
+            traditionalCommentary = "Temple histories show how Kaumaram worship gracefully adapted across coastal, mountain, forest, and diaspora communities while preserving core Agamic rituals."
+        ),
+        KnowledgePassage(
+            id = "rag_agamic_puja_archana",
+            scripture = "Kumara Tantra & Shaiva Agamas",
+            tradition = "Temple Ritual & Home Worship",
+            topic = "Daily Puja, Deeparadhana, Vibhuti & Archana Etiquette",
+            keywords = listOf("puja", "aarti", "deeparadhana", "archana", "vibhuti", "lamp", "deepam", "bell", "flowers", "agama", "abhishekam", "panchamritam"),
+            primarySummary = "Traditional Murugan worship honors the senses in quiet harmony: ringing the bronze bell (ghanta) to steady attention, lighting a brass oil lamp (deepam), offering fresh flowers and pure water, chanting Shadakshara or Kavasam, and accepting sacred vibhuti with humility.",
+            traditionalCommentary = "Agamic teachers emphasize inner sincerity (bhava) over material extravagance—a single lamp lit with gratitude and a focused heart fulfills daily sadhana."
         )
     )
 
-    fun retrieveRelevantPassages(query: String, maxResults: Int = 3): List<KnowledgePassage> {
+    fun retrieveRelevantPassages(
+        query: String,
+        extraSources: List<AiKnowledgeSource> = emptyList(),
+        maxResults: Int = 3
+    ): List<KnowledgePassage> {
+        val dynamicPassages = extraSources
+            .filter { it.scripture.isNotBlank() && it.primarySummary.isNotBlank() }
+            .map { src ->
+                KnowledgePassage(
+                    id = "admin_${src.id}",
+                    scripture = "${src.scripture} [Curator Verified]",
+                    tradition = src.tradition.ifBlank { "Verified Temple Tradition" },
+                    topic = src.topic.ifBlank { src.scripture },
+                    keywords = src.keywords.ifEmpty {
+                        (src.topic + " " + src.scripture).lowercase().split(Regex("\\s+")).filter { it.length >= 3 }
+                    },
+                    primarySummary = src.primarySummary,
+                    traditionalCommentary = src.traditionalCommentary.ifBlank { "Curated by temple knowledge editors." }
+                )
+            }
+
+        val combinedPool = dynamicPassages + passages
         val tokens = query.lowercase()
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
@@ -135,13 +192,13 @@ object HinduKnowledgeCorpus {
             .toSet()
 
         if (tokens.isEmpty()) {
-            return passages.take(maxResults)
+            return combinedPool.take(maxResults)
         }
 
-        val scored = passages.map { passage ->
+        val scored = combinedPool.map { passage ->
             var score = 0
             for (token in tokens) {
-                if (passage.keywords.any { kw -> kw.contains(token) || token.contains(kw) }) {
+                if (passage.keywords.any { kw -> kw.lowercase().contains(token) || token.contains(kw.lowercase()) }) {
                     score += 4
                 }
                 if (passage.topic.lowercase().contains(token)) score += 3
@@ -157,7 +214,7 @@ object HinduKnowledgeCorpus {
             .take(maxResults)
             .map { it.first }
 
-        return if (matches.isNotEmpty()) matches else passages.take(2)
+        return if (matches.isNotEmpty()) matches else combinedPool.take(2)
     }
 
     fun formatGroundingBlock(passages: List<KnowledgePassage>): String {

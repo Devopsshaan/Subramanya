@@ -2,123 +2,70 @@
   "entities": {
     "UserDevotionalProfile": {
       "title": "User Devotional Profile",
-      "description": "Authenticated devotee profile storing language preference, japa progress, streaks, bookmarks, visited temples, favorites, privacy/accessibility toggles, and sandbox subscription tier.",
+      "description": "Authenticated devotee profile storing language preference, japa progress, streaks, bookmarks, visited temples, favorites, temple alert subscriptions, privacy/accessibility toggles, and sandbox preview tier.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the devotee"
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Display name of the devotee"
-        },
+        "userId": { "type": "string", "description": "Firebase Auth UID of the devotee" },
+        "displayName": { "type": "string", "description": "Display name of the devotee" },
         "preferredLanguage": {
           "type": "string",
           "enum": ["ENGLISH", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM", "HINDI"],
           "description": "Selected interface and scripture language"
         },
-        "japaCountTotal": {
-          "type": "integer",
-          "description": "Cumulative japa repetitions completed"
-        },
-        "japaTodayCount": {
-          "type": "integer",
-          "description": "Japa repetitions completed in current session/day"
-        },
-        "japaTarget": {
-          "type": "integer",
-          "description": "Target repetitions per japa session"
-        },
-        "readingStreakDays": {
-          "type": "integer",
-          "description": "Consecutive days of devotional practice"
-        },
-        "reminderEnabled": {
-          "type": "boolean",
-          "description": "Whether daily sadhana reminder is enabled"
-        },
-        "reminderTime": {
-          "type": "string",
-          "description": "Preferred daily reminder time string (HH:mm)"
-        },
+        "japaCountTotal": { "type": "integer", "description": "Cumulative japa repetitions completed" },
+        "japaTodayCount": { "type": "integer", "description": "Japa repetitions completed in current session/day" },
+        "japaTarget": { "type": "integer", "description": "Target repetitions per japa session" },
+        "readingStreakDays": { "type": "integer", "description": "Consecutive days of devotional practice" },
+        "reminderEnabled": { "type": "boolean", "description": "Whether daily sadhana reminder is enabled" },
+        "reminderTime": { "type": "string", "description": "Preferred daily reminder time string (HH:mm)" },
         "subscriptionTier": {
           "type": "string",
           "enum": ["FREE", "SANDBOX_PREMIUM"],
-          "description": "Current membership tier (FREE or SANDBOX_PREMIUM)"
+          "description": "Client-selectable FREE or SANDBOX_PREMIUM preview; production paid plans require server-verified entitlements"
         },
-        "personalizationEnabled": {
-          "type": "boolean",
-          "description": "Whether personalized devotional recommendations are enabled"
-        },
-        "reducedMotionEnabled": {
-          "type": "boolean",
-          "description": "Whether reduced motion accessibility mode is active"
-        },
-        "visitedTemples": {
-          "type": "array",
-          "description": "IDs of Arupadai Veedu temples explored (max 20)"
-        },
-        "favoriteStreamIds": {
-          "type": "array",
-          "description": "IDs of favorited temple live darshan streams (max 30)"
-        },
-        "bookmarkedVerseIds": {
-          "type": "array",
-          "description": "IDs of bookmarked Kavasam/Thiruppugazh/Bhujangam/Tirumurugatruppadai verses (max 50)"
-        },
-        "kavasamLastVerseIndex": {
-          "type": "integer",
-          "description": "Last read verse index in Kanda Sashti Kavasam"
-        },
-        "watchedVideoIds": {
-          "type": "array",
-          "description": "IDs of devotional cinema videos watched (max 50)"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on updates"
-        }
+        "personalizationEnabled": { "type": "boolean", "description": "Whether personalized devotional recommendations are enabled" },
+        "reducedMotionEnabled": { "type": "boolean", "description": "Whether reduced motion accessibility mode is active" },
+        "visitedTemples": { "type": "array", "description": "IDs of Arupadai Veedu temples explored (max 20)" },
+        "favoriteStreamIds": { "type": "array", "description": "IDs of favorited temple live darshan streams (max 30)" },
+        "subscribedAlertTempleIds": { "type": "array", "description": "IDs of temples subscribed for puja/festival alerts (max 30)" },
+        "bookmarkedVerseIds": { "type": "array", "description": "IDs of bookmarked classical scripture verses (max 50)" },
+        "kavasamLastVerseIndex": { "type": "integer", "description": "Last read verse index in Kanda Sashti Kavasam" },
+        "watchedVideoIds": { "type": "array", "description": "IDs of devotional cinema videos watched (max 50)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
       "required": [
-        "userId",
-        "displayName",
-        "preferredLanguage",
-        "japaCountTotal",
-        "japaTodayCount",
-        "japaTarget",
-        "readingStreakDays",
-        "reminderEnabled",
-        "reminderTime",
-        "subscriptionTier",
-        "personalizationEnabled",
-        "reducedMotionEnabled",
-        "visitedTemples",
-        "favoriteStreamIds",
-        "bookmarkedVerseIds",
-        "kavasamLastVerseIndex",
-        "watchedVideoIds",
-        "createdAt",
-        "updatedAt"
+        "userId", "displayName", "preferredLanguage", "japaCountTotal", "japaTodayCount",
+        "japaTarget", "readingStreakDays", "reminderEnabled", "reminderTime", "subscriptionTier",
+        "personalizationEnabled", "reducedMotionEnabled", "visitedTemples", "favoriteStreamIds",
+        "subscribedAlertTempleIds", "bookmarkedVerseIds", "kavasamLastVerseIndex",
+        "watchedVideoIds", "createdAt", "updatedAt"
       ]
+    },
+    "ServerSubscriptionEntitlement": {
+      "title": "Server Verified Subscription Entitlement",
+      "description": "Read-only paid membership entitlement written exclusively by backend Google Play receipt verification.",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "enum": ["FREE", "MONTHLY", "ANNUAL", "FAMILY", "LEARNING_PASS"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "CANCELLED", "INACTIVE"] },
+        "provider": { "type": "string", "description": "Billing provider (GOOGLE_PLAY)" },
+        "verifiedServerSide": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "status", "provider", "verifiedServerSide", "updatedAt"]
     },
     "DevotionalJournalEntry": {
       "title": "Devotional Journal Entry",
       "description": "Personal daily spiritual reflection logged by a devotee.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
-        "title": { "type": "string", "description": "Title of the journal reflection" },
-        "reflection": { "type": "string", "description": "Personal devotional reflection text" },
-        "mantraTag": { "type": "string", "description": "Associated mantra or temple tag" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "reflection": { "type": "string" },
+        "mantraTag": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "reflection", "mantraTag", "createdAt", "updatedAt"]
     },
@@ -127,127 +74,138 @@
       "description": "Saved Hindu Knowledge Assistant Q&A response with citations.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
-        "question": { "type": "string", "description": "Devotee question asked to the AI assistant" },
-        "answer": { "type": "string", "description": "Source-grounded response from Firebase AI Logic" },
-        "language": { "type": "string", "description": "Language of the Q&A" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "userId": { "type": "string" },
+        "question": { "type": "string" },
+        "answer": { "type": "string" },
+        "language": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "question", "answer", "language", "createdAt", "updatedAt"]
     },
     "SevaBookingRequest": {
       "title": "Seva Sankalpam Draft Request",
-      "description": "Transparent devotee-prepared sankalpam draft (Name, Gotra, Nakshatra, date) for handoff to an official temple HR&CE booking portal.",
+      "description": "Transparent devotee-prepared sankalpam draft for handoff to an official temple HR&CE booking portal.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
-        "templeId": { "type": "string", "description": "Temple catalog identifier" },
-        "templeName": { "type": "string", "description": "Temple name" },
-        "sevaName": { "type": "string", "description": "Requested seva or archana label" },
-        "devoteeName": { "type": "string", "description": "Devotee sankalpam name" },
-        "gotra": { "type": "string", "description": "Optional gotra" },
-        "nakshatra": { "type": "string", "description": "Optional birth star / nakshatra" },
-        "preferredDate": { "type": "string", "description": "Preferred observance date" },
-        "status": {
-          "type": "string",
-          "enum": ["DRAFT_PENDING_PORTAL"],
-          "description": "Always DRAFT_PENDING_PORTAL until completed directly on the official temple portal"
-        },
-        "officialPortalUrl": { "type": "string", "description": "Verified official temple booking portal URL" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "userId": { "type": "string" },
+        "templeId": { "type": "string" },
+        "templeName": { "type": "string" },
+        "sevaName": { "type": "string" },
+        "devoteeName": { "type": "string" },
+        "gotra": { "type": "string" },
+        "nakshatra": { "type": "string" },
+        "preferredDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT_PENDING_PORTAL"] },
+        "officialPortalUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "templeId",
-        "templeName",
-        "sevaName",
-        "devoteeName",
-        "gotra",
-        "nakshatra",
-        "preferredDate",
-        "status",
-        "officialPortalUrl",
-        "createdAt",
-        "updatedAt"
+        "userId", "templeId", "templeName", "sevaName", "devoteeName", "gotra",
+        "nakshatra", "preferredDate", "status", "officialPortalUrl", "createdAt", "updatedAt"
       ]
     },
     "AdminPublishedContent": {
       "title": "Admin Published Content",
-      "description": "Administrator-managed temple streams, devotional cinema videos, audio tracks, scriptures, temples, and verified festivals with mandatory human approval gate for AI-assisted drafts.",
+      "description": "Administrator-managed temple streams, devotional cinema videos, audio tracks, scriptures, temples, and verified festivals.",
       "type": "object",
       "properties": {
-        "contentType": {
-          "type": "string",
-          "enum": ["LIVE_STREAM", "CINEMA_VIDEO", "FESTIVAL", "AUDIO_TRACK", "SCRIPTURE", "TEMPLE"],
-          "description": "Module destination for published content"
-        },
-        "title": { "type": "string", "description": "Content display title" },
-        "subtitle": { "type": "string", "description": "Location, schedule, or short subtitle" },
-        "description": { "type": "string", "description": "Detailed devotional description or historical note" },
-        "category": { "type": "string", "description": "Category label" },
-        "language": { "type": "string", "description": "Primary language" },
-        "mediaUrl": { "type": "string", "description": "Official YouTube or authorized temple portal URL" },
-        "status": {
-          "type": "string",
-          "enum": ["PUBLISHED", "DRAFT", "OFFLINE", "LIVE"],
-          "description": "Publication and stream status"
-        },
-        "visibility": {
-          "type": "string",
-          "enum": ["PUBLIC", "ADMIN_ONLY"],
-          "description": "Read visibility enforced by security rules"
-        },
-        "approvalStatus": {
-          "type": "string",
-          "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"],
-          "description": "Editorial review status; PUBLIC visibility requires APPROVED"
-        },
-        "aiAssisted": {
-          "type": "boolean",
-          "description": "True when generated with Admin AI Editorial Drafter; forces PENDING_REVIEW on create"
-        },
-        "publishedBy": { "type": "string", "description": "Admin UID who created this record" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "contentType": { "type": "string", "enum": ["LIVE_STREAM", "CINEMA_VIDEO", "FESTIVAL", "AUDIO_TRACK", "SCRIPTURE", "TEMPLE"] },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "language": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DRAFT", "OFFLINE", "LIVE"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "ADMIN_ONLY"] },
+        "approvalStatus": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"] },
+        "aiAssisted": { "type": "boolean" },
+        "publishedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "contentType",
-        "title",
-        "subtitle",
-        "description",
-        "category",
-        "language",
-        "mediaUrl",
-        "status",
-        "visibility",
-        "approvalStatus",
-        "aiAssisted",
-        "publishedBy",
-        "createdAt",
-        "updatedAt"
+        "contentType", "title", "subtitle", "description", "category", "language",
+        "mediaUrl", "status", "visibility", "approvalStatus", "aiAssisted",
+        "publishedBy", "createdAt", "updatedAt"
       ]
+    },
+    "AiKnowledgeSource": {
+      "title": "Curator-Verified AI Knowledge Source",
+      "description": "Admin-managed scripture summary merged dynamically into the Hindu Knowledge AI RAG retrieval context.",
+      "type": "object",
+      "properties": {
+        "scripture": { "type": "string" },
+        "tradition": { "type": "string" },
+        "topic": { "type": "string" },
+        "primarySummary": { "type": "string" },
+        "traditionalCommentary": { "type": "string" },
+        "keywords": { "type": "array" },
+        "verifiedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "scripture", "tradition", "topic", "primarySummary",
+        "traditionalCommentary", "keywords", "verifiedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "Devotee Support Ticket",
+      "description": "User-submitted support or temple correction ticket reviewed by administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userDisplayName": { "type": "string" },
+        "category": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED"] },
+        "adminResponse": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userDisplayName", "category", "subject",
+        "message", "status", "adminResponse", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminAnnouncement": {
+      "title": "Live Festival & Temple Announcement",
+      "description": "Admin-published festival alert or temple update displayed immediately without APK update.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string" },
+        "active": { "type": "boolean" },
+        "publishedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "category", "active", "publishedBy", "createdAt", "updatedAt"]
     },
     "AdminAuditLog": {
       "title": "Immutable Admin Audit Log",
-      "description": "Append-only governance log recording admin editorial create, approval, update, and delete actions.",
+      "description": "Append-only governance log recording admin actions.",
       "type": "object",
       "properties": {
-        "actorUid": { "type": "string", "description": "Firebase Auth UID of the acting administrator" },
-        "action": { "type": "string", "description": "Action identifier (e.g. CREATE_AI_DRAFT, APPROVE_PUBLISH, DELETE_CONTENT)" },
-        "targetType": { "type": "string", "description": "Target content type" },
-        "targetTitle": { "type": "string", "description": "Target content title or document ID" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "action", "targetType", "targetTitle", "createdAt"]
     },
     "AdminRoleRecord": {
       "title": "Admin Role Record",
-      "description": "Trusted database record granting admin studio privileges.",
+      "description": "Server-provisioned allowlist document granting admin privileges.",
       "type": "object",
       "properties": {
-        "role": { "type": "string", "enum": ["ADMIN"], "description": "Assigned role" }
+        "role": { "type": "string", "enum": ["ADMIN"] }
       },
       "required": ["role"]
     }
@@ -256,6 +214,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserDevotionalProfile" },
       "description": "Per-user devotional profile and synchronized progress."
+    },
+    "/users/{userId}/entitlements/{entitlementId}": {
+      "schema": { "$ref": "#/entities/ServerSubscriptionEntitlement" },
+      "description": "Server-verified subscription entitlements (read-only to clients)."
     },
     "/users/{userId}/journal/{entryId}": {
       "schema": { "$ref": "#/entities/DevotionalJournalEntry" },
@@ -272,6 +234,18 @@
     "/published_content/{contentId}": {
       "schema": { "$ref": "#/entities/AdminPublishedContent" },
       "description": "Admin-managed live streams, cinema videos, audio tracks, scriptures, temples, and festivals."
+    },
+    "/ai_knowledge_sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/AiKnowledgeSource" },
+      "description": "Admin-curated scripture passages merged dynamically into AI RAG grounding."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Devotee support requests reviewed and resolved by administrators."
+    },
+    "/admin_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AdminAnnouncement" },
+      "description": "Live festival alerts and temple updates pushed without APK release."
     },
     "/admin_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },

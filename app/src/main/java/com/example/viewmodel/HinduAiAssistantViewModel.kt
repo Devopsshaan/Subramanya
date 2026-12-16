@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdminContentType
+import com.example.data.AiKnowledgeSource
 import com.example.data.AppLanguage
 import com.example.data.HinduKnowledgeCorpus
 import com.google.firebase.Firebase
@@ -12,6 +13,7 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 private const val TAG = "HinduAiAssistantVM"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -53,9 +56,90 @@ enum class AiStudyMode(val label: String, val hint: String) {
     SUMMARIZE("Summarize", "Scripture, festival, or saint life to summarize...")
 }
 
-enum class AiModelPreference(val label: String, val modelId: String, val level: ThinkingLevel) {
-    DEEP_PRO("Scholarly (Pro)", "gemini-4-hydrogen", ThinkingLevel.LOW),
-    FAST_FLASH("Swift (Flash)", "gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+/**
+ * Configurable Gemini model registry — keeps model IDs and ThinkingLevels centralized
+ * so future Gemini generations can be adopted without rewriting UI or domain logic.
+ */
+data class AiModelConfig(
+    val id: String,
+    val label: String,
+    val modelId: String,
+    val thinkingLevel: ThinkingLevel,
+    val description: String
+)
+
+object AiModelRegistry {
+    val SCHOLARLY_PRO = AiModelConfig(
+        id = "pro",
+        label = "Scholarly Pro",
+        modelId = "gemini-4-hydrogen",
+        thinkingLevel = ThinkingLevel.LOW,
+        description = "Deepest Puranic & Vedantic reasoning with structured citations"
+    )
+    val BALANCED_FLASH = AiModelConfig(
+        id = "flash",
+        label = "Balanced Flash",
+        modelId = "gemini-3.8-flash",
+        thinkingLevel = ThinkingLevel.LOW,
+        description = "Fast, nuanced multilingual scripture & studio drafting"
+    )
+    val SWIFT_LITE = AiModelConfig(
+        id = "lite",
+        label = "Swift Lite",
+        modelId = "gemini-3.5-flash-lite",
+        thinkingLevel = ThinkingLevel.MINIMAL,
+        description = "Ultra-low-latency answers & fallback resiliency"
+    )
+
+    val allModels: List<AiModelConfig> = listOf(SCHOLARLY_PRO, BALANCED_FLASH, SWIFT_LITE)
+}
+
+/**
+ * Client-side token estimator and rate-limit guard preventing accidental quota spikes.
+ */
+data class AiUsageStats(
+    val queriesUsed: Int = 0,
+    val maxSessionQueries: Int = 40,
+    val estimatedTokens: Int = 0,
+    val activeModelLabel: String = AiModelRegistry.SCHOLARLY_PRO.label,
+    val rateLimitNotice: String? = null
+)
+
+class AiUsageTracker(
+    private val maxPerMinute: Int = 6,
+    private val maxPerSession: Int = 40,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private val requestTimestamps = mutableListOf<Long>()
+    private var totalQueries = 0
+    private var totalEstimatedTokens = 0
+
+    fun checkAndRecordRequest(promptChars: Int): String? {
+        val now = clockMs()
+        requestTimestamps.removeAll { now - it > 60_000L }
+        if (totalQueries >= maxPerSession) {
+            return "Session AI limit ($maxPerSession queries) reached. Start a new session or browse offline Scripture Academy."
+        }
+        if (requestTimestamps.size >= maxPerMinute) {
+            return "Gentle rate limit: maximum $maxPerMinute AI requests per minute. Please wait a few seconds before asking again."
+        }
+        requestTimestamps.add(now)
+        totalQueries += 1
+        totalEstimatedTokens += (promptChars / 4).coerceAtLeast(12)
+        return null
+    }
+
+    fun recordResponseChars(responseChars: Int) {
+        totalEstimatedTokens += (responseChars / 4).coerceAtLeast(1)
+    }
+
+    fun snapshot(activeModelLabel: String, notice: String? = null): AiUsageStats = AiUsageStats(
+        queriesUsed = totalQueries,
+        maxSessionQueries = maxPerSession,
+        estimatedTokens = totalEstimatedTokens,
+        activeModelLabel = activeModelLabel,
+        rateLimitNotice = notice
+    )
 }
 
 data class ChatTurn(
@@ -71,7 +155,13 @@ data class AdminAiDraft(
     val title: String,
     val subtitle: String,
     val description: String,
-    val category: String
+    val category: String,
+    val videoScript: String = "",
+    val storyboardScenes: List<String> = emptyList(),
+    val subtitleLines: List<String> = emptyList(),
+    val quizQuestion: String = "",
+    val narrationScript: String = "",
+    val disclosureNote: String = "AI-generated editorial draft — mandatory human administrator verification before publishing."
 )
 
 sealed interface AiAssistantUiState {
@@ -90,11 +180,15 @@ sealed interface AdminDraftUiState {
 
 class HinduAiAssistantViewModel : ViewModel() {
 
+    private val usageTracker = AiUsageTracker()
+    private val modelCache = mutableMapOf<String, GenerativeModel>()
+    private val studioModelCache = mutableMapOf<String, GenerativeModel>()
+
     private val sharedSystemInstruction: Content = content {
         text(
             """
-            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti 3.0 devotional application.
-            Your domain covers Lord Subramanya Swamy (Murugan / Skanda / Kartikeya), the Six Arupadai Veedu, Kanda Sashti Kavasam, Thiruppugazh, Subramanya Bhujangam, Tirumurugatruppadai, Skanda Purana, Bhagavad Gita, Ramayana, Mahabharata, Shiva Purana, Bhagavata Purana, and Hindu festivals.
+            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti 4.0 devotional application.
+            Your domain covers Lord Subramanya Swamy (Murugan / Skanda / Kartikeya), the Six Arupadai Veedu, Kanda Sashti Kavasam, Thiruppugazh, Subramanya Bhujangam, Tirumurugatruppadai, Skanda Purana, Shiva Purana, Bhagavata Purana, Bhagavad Gita, Ramayana, Mahabharata, Agamic worship, and Hindu festivals.
 
             Mandatory citation & scholarly honesty rules:
             1. Ground answers in the VERIFIED HINDU KNOWLEDGE CONTEXT provided in the prompt as well as authentic primary Hindu texts.
@@ -110,32 +204,51 @@ class HinduAiAssistantViewModel : ViewModel() {
         )
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = sharedSystemInstruction
+    private val studioJsonSchema: Schema = Schema.obj(
+        mapOf(
+            "title" to Schema.string("Concise respectful title under 80 characters"),
+            "subtitle" to Schema.string("Location, schedule, or subtitle under 120 characters"),
+            "category" to Schema.string("Short devotional category under 40 characters"),
+            "description" to Schema.string("2-3 respectful grounded sentences under 450 characters"),
+            "videoScript" to Schema.string("Short devotional narration or cinema script (4-6 sentences)"),
+            "storyboardScenes" to Schema.array(Schema.string("Visual scene description for devotional storytelling")),
+            "subtitleLines" to Schema.array(Schema.string("Clean caption line for subtitles")),
+            "quizQuestion" to Schema.string("One respectful learning question with answer"),
+            "narrationScript" to Schema.string("Calm spoken audio narration cue")
         )
+    )
 
-    private val proModel by lazy {
-        createModel(
-            modelName = AiModelPreference.DEEP_PRO.modelId,
-            level = AiModelPreference.DEEP_PRO.level
-        )
-    }
+    private fun getModel(config: AiModelConfig): GenerativeModel =
+        modelCache.getOrPut(config.id) {
+            Firebase.ai.generativeModel(
+                modelName = config.modelId,
+                generationConfig = generationConfig {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = config.thinkingLevel
+                    }
+                },
+                systemInstruction = sharedSystemInstruction
+            )
+        }
 
-    private val flashModel by lazy {
-        createModel(
-            modelName = AiModelPreference.FAST_FLASH.modelId,
-            level = AiModelPreference.FAST_FLASH.level
-        )
-    }
+    private fun getStudioStructuredModel(config: AiModelConfig): GenerativeModel =
+        studioModelCache.getOrPut(config.id) {
+            Firebase.ai.generativeModel(
+                modelName = config.modelId,
+                generationConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = studioJsonSchema
+                    maxOutputTokens = 4096
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = config.thinkingLevel
+                    }
+                },
+                systemInstruction = sharedSystemInstruction
+            )
+        }
 
     private val conversationHistory = mutableListOf<Content>()
+    private var dynamicKnowledgeSources: List<AiKnowledgeSource> = emptyList()
 
     private val _messages = MutableStateFlow<List<ChatTurn>>(emptyList())
     val messages: StateFlow<List<ChatTurn>> = _messages.asStateFlow()
@@ -146,18 +259,26 @@ class HinduAiAssistantViewModel : ViewModel() {
     private val _studyMode = MutableStateFlow(AiStudyMode.ASK)
     val studyMode: StateFlow<AiStudyMode> = _studyMode.asStateFlow()
 
-    private val _modelPreference = MutableStateFlow(AiModelPreference.DEEP_PRO)
-    val modelPreference: StateFlow<AiModelPreference> = _modelPreference.asStateFlow()
+    private val _selectedModel = MutableStateFlow(AiModelRegistry.SCHOLARLY_PRO)
+    val selectedModel: StateFlow<AiModelConfig> = _selectedModel.asStateFlow()
+
+    private val _usageStats = MutableStateFlow(usageTracker.snapshot(AiModelRegistry.SCHOLARLY_PRO.label))
+    val usageStats: StateFlow<AiUsageStats> = _usageStats.asStateFlow()
 
     private val _adminDraftState = MutableStateFlow<AdminDraftUiState>(AdminDraftUiState.Idle)
     val adminDraftState: StateFlow<AdminDraftUiState> = _adminDraftState.asStateFlow()
+
+    fun updateDynamicKnowledgeSources(sources: List<AiKnowledgeSource>) {
+        dynamicKnowledgeSources = sources
+    }
 
     fun selectStudyMode(mode: AiStudyMode) {
         _studyMode.value = mode
     }
 
-    fun selectModelPreference(pref: AiModelPreference) {
-        _modelPreference.value = pref
+    fun selectModelConfig(config: AiModelConfig) {
+        _selectedModel.value = config
+        _usageStats.value = usageTracker.snapshot(config.label, _usageStats.value.rateLimitNotice)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -173,21 +294,29 @@ class HinduAiAssistantViewModel : ViewModel() {
         return false
     }
 
-    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
-        val preferred = _modelPreference.value
-        val firstModel = if (preferred == AiModelPreference.DEEP_PRO) proModel else flashModel
-        val backupModel = if (preferred == AiModelPreference.DEEP_PRO) flashModel else proModel
+    private suspend fun <T> runWithFallback(
+        useStructuredJson: Boolean = false,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        val primaryCfg = _selectedModel.value
+        val fallbackCfg = if (primaryCfg.id == AiModelRegistry.SWIFT_LITE.id) {
+            AiModelRegistry.BALANCED_FLASH
+        } else {
+            AiModelRegistry.SWIFT_LITE
+        }
+        val firstModel = if (useStructuredJson) getStudioStructuredModel(primaryCfg) else getModel(primaryCfg)
+        val backupModel = if (useStructuredJson) getStudioStructuredModel(fallbackCfg) else getModel(fallbackCfg)
 
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(firstModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model (${preferred.modelId}) timed out; falling back", e)
+            Log.w(TAG, "Primary model (${primaryCfg.modelId}) timed out; falling back to ${fallbackCfg.modelId}", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Log.w(TAG, "Primary model (${primaryCfg.modelId}) hit transient error; falling back to ${fallbackCfg.modelId}", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(backupModel) }
     }
@@ -198,8 +327,20 @@ class HinduAiAssistantViewModel : ViewModel() {
             return
         }
 
+        val limitError = usageTracker.checkAndRecordRequest(question.length)
+        if (limitError != null) {
+            _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, limitError)
+            _uiState.value = AiAssistantUiState.Error(limitError)
+            return
+        }
+        _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
+
         val mode = _studyMode.value
-        val passages = HinduKnowledgeCorpus.retrieveRelevantPassages(question, maxResults = 3)
+        val passages = HinduKnowledgeCorpus.retrieveRelevantPassages(
+            query = question,
+            extraSources = dynamicKnowledgeSources,
+            maxResults = 3
+        )
         val groundingContext = HinduKnowledgeCorpus.formatGroundingBlock(passages)
         val sourceLabels = passages.map { it.scripture }.distinct()
 
@@ -229,7 +370,7 @@ class HinduAiAssistantViewModel : ViewModel() {
 
         viewModelScope.launch {
             try {
-                val replyText = runWithFallback { model ->
+                val replyText = runWithFallback(useStructuredJson = false) { model ->
                     _uiState.value = AiAssistantUiState.Loading
                     val chat = model.startChat(history = conversationHistory.toList())
                     val buffer = StringBuilder()
@@ -244,6 +385,8 @@ class HinduAiAssistantViewModel : ViewModel() {
                 }
 
                 if (replyText.isNotBlank()) {
+                    usageTracker.recordResponseChars(replyText.length)
+                    _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
                     conversationHistory.add(content("user") { text("[${mode.label}] $question") })
                     conversationHistory.add(content("model") { text(replyText) })
                     val modelTurn = ChatTurn(
@@ -276,8 +419,9 @@ class HinduAiAssistantViewModel : ViewModel() {
     }
 
     /**
-     * Admin Studio AI Content Drafter — produces an editorial draft that MUST be reviewed
-     * and approved by a human administrator before becoming PUBLIC.
+     * AI Content Creation Studio 4.0 — generates a complete structured editorial package
+     * (catalog metadata, video script, storyboard scenes, subtitles, narration cue, and quiz)
+     * via Firebase AI Logic structured JSON output with mandatory human administrator approval.
      */
     fun draftAdminContent(
         contentType: AdminContentType,
@@ -287,57 +431,99 @@ class HinduAiAssistantViewModel : ViewModel() {
         val cleanTopic = topic.trim()
         if (cleanTopic.isEmpty() || _adminDraftState.value is AdminDraftUiState.Loading) return
 
+        val limitError = usageTracker.checkAndRecordRequest(cleanTopic.length)
+        if (limitError != null) {
+            _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, limitError)
+            _adminDraftState.value = AdminDraftUiState.Error(limitError)
+            return
+        }
+
         _adminDraftState.value = AdminDraftUiState.Loading
         val grounding = HinduKnowledgeCorpus.formatGroundingBlock(
-            HinduKnowledgeCorpus.retrieveRelevantPassages(cleanTopic, maxResults = 2)
+            HinduKnowledgeCorpus.retrieveRelevantPassages(
+                query = cleanTopic,
+                extraSources = dynamicKnowledgeSources,
+                maxResults = 3
+            )
         )
 
         val prompt = buildString {
             appendLine(grounding)
-            appendLine("Draft a respectful, historically accurate Murugan Bhakti editorial catalog entry for human admin review.")
+            appendLine("Create a complete, respectful Murugan Bhakti 4.0 editorial production package for human administrator review.")
             appendLine("Content Type: ${contentType.label}")
             appendLine("Topic: $cleanTopic")
             appendLine("Language: ${language.displayName}")
-            appendLine("NEVER invent URLs, dates, or verse numbers.")
-            appendLine("Return EXACTLY 4 labeled lines:")
-            appendLine("TITLE: <concise title under 80 chars>")
-            appendLine("SUBTITLE: <location, schedule, or short subtitle under 120 chars>")
-            appendLine("CATEGORY: <short category under 40 chars>")
-            appendLine("DESCRIPTION: <2-3 respectful, grounded sentences under 450 chars>")
+            appendLine("Rules: NEVER invent URLs, exact Gregorian dates unless certain, or verse numbers. Keep all fields concise and authentic.")
+            appendLine("Return strictly valid JSON matching the schema with 3 storyboardScenes and 3 subtitleLines.")
         }
 
         viewModelScope.launch {
             try {
-                val raw = runWithFallback { model ->
-                    model.generateContent(prompt).text.orEmpty()
+                val rawJson = runWithFallback(useStructuredJson = true) { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString().trim()
                 }
-                if (raw.isBlank()) {
-                    _adminDraftState.value = AdminDraftUiState.Error("Empty AI draft response. Please try again.")
+                if (rawJson.isBlank()) {
+                    _adminDraftState.value = AdminDraftUiState.Error("Empty AI Studio draft response. Please try again.")
                     return@launch
                 }
-                val lines = raw.lines()
-                fun extract(prefix: String, fallback: String): String =
-                    lines.firstOrNull { it.trim().startsWith(prefix, ignoreCase = true) }
-                        ?.substringAfter(":")
-                        ?.trim()
-                        ?.ifBlank { fallback }
-                        ?: fallback
+                usageTracker.recordResponseChars(rawJson.length)
+                _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
 
-                val draft = AdminAiDraft(
-                    title = extract("TITLE", cleanTopic).take(120),
-                    subtitle = extract("SUBTITLE", "${contentType.label} · Pending Admin Verification").take(200),
-                    category = extract("CATEGORY", contentType.label).take(55),
-                    description = extract("DESCRIPTION", raw.take(450)).take(900)
-                )
+                val cleanJson = rawJson
+                    .removePrefix("```json")
+                    .removePrefix("```")
+                    .removeSuffix("```")
+                    .trim()
+
+                val draft = parseStudioPackageJson(cleanJson, cleanTopic, contentType)
                 _adminDraftState.value = AdminDraftUiState.Ready(draft)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Admin AI draft failed", e)
+                Log.w(TAG, "Admin Studio AI draft failed", e)
                 _adminDraftState.value = AdminDraftUiState.Error(
-                    e.localizedMessage ?: "Unable to draft content right now."
+                    e.localizedMessage ?: "Unable to generate AI Studio package right now."
                 )
             }
+        }
+    }
+
+    internal fun parseStudioPackageJson(
+        jsonString: String,
+        fallbackTopic: String,
+        contentType: AdminContentType
+    ): AdminAiDraft {
+        return runCatching {
+            val obj = JSONObject(jsonString)
+            fun stringList(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return List(arr.length()) { idx -> arr.optString(idx).trim() }.filter { it.isNotEmpty() }
+            }
+            AdminAiDraft(
+                title = obj.optString("title").trim().ifBlank { fallbackTopic }.take(120),
+                subtitle = obj.optString("subtitle").trim().ifBlank { "${contentType.label} · Pending Admin Verification" }.take(200),
+                category = obj.optString("category").trim().ifBlank { contentType.label }.take(55),
+                description = obj.optString("description").trim().ifBlank { fallbackTopic }.take(900),
+                videoScript = obj.optString("videoScript").trim().take(1200),
+                storyboardScenes = stringList("storyboardScenes").take(5),
+                subtitleLines = stringList("subtitleLines").take(6),
+                quizQuestion = obj.optString("quizQuestion").trim().take(400),
+                narrationScript = obj.optString("narrationScript").trim().take(600),
+                disclosureNote = "AI-generated editorial package (Gemini Studio 4.0) — human administrator verification required before public release."
+            )
+        }.getOrElse {
+            AdminAiDraft(
+                title = fallbackTopic.take(120),
+                subtitle = "${contentType.label} · Pending Admin Verification",
+                category = contentType.label,
+                description = jsonString.take(450),
+                disclosureNote = "AI-generated draft — human administrator verification required."
+            )
         }
     }
 

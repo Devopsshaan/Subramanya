@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,7 +48,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.SacredAudioEngine
+import com.example.data.AdminAnnouncement
 import com.example.data.AdminPublishedContent
 import com.example.data.AppLanguage
 import com.example.data.CinemaItem
@@ -68,7 +72,9 @@ import com.example.data.StreamAvailabilityStatus
 import com.example.data.TempleAbode
 import com.example.data.UserDevotionalProfile
 import com.example.ui.components.SacredAudioVisualizer
+import com.example.ui.components.SacredHeroCrossfade
 import com.example.ui.components.SacredHeroEmbers
+import com.example.ui.components.SacredPulseBeacon
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CarvedGranite
@@ -94,15 +100,32 @@ fun HomeScreen(
     onOpenSadhana: () -> Unit,
     onOpenAiAssistant: () -> Unit,
     onOpenProfile: () -> Unit,
-    onOpenLanguagePicker: () -> Unit
+    onOpenLanguagePicker: () -> Unit,
+    announcements: List<AdminAnnouncement> = emptyList()
 ) {
     val audioState by audioEngine.state.collectAsState()
     val currentLang = AppLanguage.fromRaw(profile.preferredLanguage)
     val totalVerses = MuruganCatalog.scriptureVerses.size
     val readIdx = profile.kavasamLastVerseIndex.toInt().coerceIn(0, totalVerses - 1)
     val visitedCount = profile.visitedTemples.size
+    val listState = rememberLazyListState()
+    val heroParallaxPx by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex == 0) {
+                (listState.firstVisibleItemScrollOffset * 0.35f).coerceAtMost(84f)
+            } else 84f
+        }
+    }
+    val heroDrawables = remember {
+        listOf(
+            R.drawable.img_hero_murugan_temple_1797411539352,
+            R.drawable.shanmukha_peacock_sanctum_1797415739243,
+            R.drawable.tiruchendur_seashore_gopuram_1797415740113
+        )
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MidnightNavy),
@@ -198,7 +221,51 @@ fun HomeScreen(
             }
         }
 
-        // 2. Hero Cinematic Temple Presentation + Ambient Temple Lamp Embers
+        // 1b. Live Admin-Curated Festival & Temple Announcements (without APK update)
+        if (announcements.isNotEmpty()) {
+            item {
+                val activeAlert = announcements.first()
+                Surface(
+                    onClick = onOpenFestivals,
+                    shape = MaterialTheme.shapes.medium,
+                    color = SanctumMaroon.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .border(1.dp, AntiqueGold.copy(alpha = 0.55f), MaterialTheme.shapes.medium)
+                        .testTag("home_announcement_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SacredPulseBeacon(
+                            color = BrightGold,
+                            reducedMotion = profile.reducedMotionEnabled
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${activeAlert.category.uppercase()} · ${activeAlert.title}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrightGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeAlert.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Hero Cinematic Temple Presentation + Scroll-Linked Parallax Crossfade & Lamp Embers
         item {
             Box(
                 modifier = Modifier
@@ -209,10 +276,11 @@ fun HomeScreen(
                     .border(1.dp, AntiqueGold.copy(alpha = 0.5f), MaterialTheme.shapes.large)
                     .clickable(onClick = onEnterVirtualTemple)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_murugan_temple_1797411539352),
+                SacredHeroCrossfade(
+                    drawableIds = heroDrawables,
                     contentDescription = "South Indian Murugan Temple Sanctum",
-                    contentScale = ContentScale.Crop,
+                    parallaxOffsetPx = heroParallaxPx,
+                    reducedMotion = profile.reducedMotionEnabled,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -242,7 +310,7 @@ fun HomeScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                 ) {
                     Text(
-                        text = "VIRTUAL 3D SANCTUM 3.0 · SHANMUKHA & VEL",
+                        text = "VIRTUAL 3D SANCTUM 4.0 · PBR & SPATIAL AUDIO",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrightGold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -262,7 +330,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Walk through carved octagonal granite mandapams, toggle Vel or Shanmukha darshan, ring sacred bells, and light brass deepams.",
+                        text = "Explore PBR granite mandapams, Palani hills & seashore temples, open sanctum doors, walk through the courtyard, and light brass deepams.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -787,12 +855,12 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Hindu Knowledge AI 3.0",
+                            text = "Hindu Knowledge AI 4.0",
                             style = MaterialTheme.typography.titleMedium,
                             color = BrightGold
                         )
                         Text(
-                            text = "Ask by voice or text with verified RAG scripture citations, study plans, and quizzes in ${currentLang.displayName}.",
+                            text = "Configurable Gemini tiers, 16+ verified RAG scripture sources, voice input, study plans, and quizzes in ${currentLang.displayName}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

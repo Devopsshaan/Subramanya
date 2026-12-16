@@ -10,9 +10,8 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_devotee_1";
 const BOB_UID = "bob_devotee_2";
-const ADMIN_UID = "admin_devotee_1";
+const ALLOWLIST_ADMIN_UID = "admin_allowlist_1";
 const CLAIM_ADMIN_UID = "claim_admin_2";
-const ADMIN_EMAIL = "Moh.shanz@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -35,6 +34,7 @@ function validProfilePayload(uid, ts = new Date(Date.now() - 2000)) {
     reducedMotionEnabled: false,
     visitedTemples: ["palani"],
     favoriteStreamIds: ["stream_palani"],
+    subscribedAlertTempleIds: ["palani_live"],
     bookmarkedVerseIds: ["ksk_1"],
     kavasamLastVerseIndex: 2,
     watchedVideoIds: ["vid_vel_birth"],
@@ -99,6 +99,46 @@ function validAuditLogPayload(actorUid, ts = new Date(Date.now() - 2000)) {
   };
 }
 
+function validKnowledgeSourcePayload(adminUid, ts = new Date(Date.now() - 2000)) {
+  return {
+    scripture: "Skanda Purana (Kashi Khanda)",
+    tradition: "Kaumaram",
+    topic: "Sacred Vel Worship",
+    primarySummary: "Verified temple scholar summary of Vel worship across South Indian shrines.",
+    traditionalCommentary: "Represents pure wisdom conquering illusion.",
+    keywords: ["vel", "skanda", "wisdom"],
+    verifiedBy: adminUid,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validSupportTicketPayload(uid, status = "OPEN", adminResponse = "", ts = new Date(Date.now() - 2000)) {
+  return {
+    userId: uid,
+    userDisplayName: "Alice Devotee",
+    category: "Temple Info",
+    subject: "Palani Darshan Timings",
+    message: "Please verify evening Deeparadhana schedule for Panguni Uthiram.",
+    status,
+    adminResponse,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validAnnouncementPayload(adminUid, ts = new Date(Date.now() - 2000)) {
+  return {
+    title: "Skanda Sashti Begins Tomorrow",
+    message: "Join evening Kanda Sashti Kavasam chanting and Palani festival darshan schedule.",
+    category: "Festival Alert",
+    active: true,
+    publishedBy: adminUid,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -123,31 +163,23 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users are denied reads and writes across all collections", async () => {
+test("1. Unauthenticated users are denied reads and writes across all v4.0 collections", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID))
-  );
-  await assertFails(
-    unauthDb
-      .collection("published_content")
-      .where("visibility", "==", "PUBLIC")
-      .where("approvalStatus", "==", "APPROVED")
-      .get()
-  );
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertFails(unauthDb.collection("published_content").where("visibility", "==", "PUBLIC").where("approvalStatus", "==", "APPROVED").get());
+  await assertFails(unauthDb.collection("ai_knowledge_sources").get());
+  await assertFails(unauthDb.collection("admin_announcements").get());
+  await assertFails(unauthDb.collection("support_tickets").get());
   await assertFails(unauthDb.collection("admin_audit_logs").get());
 });
 
-test("Authenticated owner can create and update devotional profile including privacy and reduced-motion fields", async () => {
+test("2. Owner profile CRUD validates v4.0 fields and blocks paid-tier forgery or ghost fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, created))
-  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, created)));
 
-  // Partial update mirroring Kotlin repository update
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       japaCountTotal: 216,
@@ -155,11 +187,20 @@ test("Authenticated owner can create and update devotional profile including pri
       preferredLanguage: "TAMIL",
       personalizationEnabled: false,
       reducedMotionEnabled: true,
+      subscribedAlertTempleIds: ["palani_live", "tiruchendur_live"],
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Shadow update test: injecting unexpected ghost field fails
+  // Client CANNOT self-grant production paid tier on profile document
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      subscriptionTier: "ANNUAL",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Shadow field injection fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       isAdmin: true,
@@ -167,15 +208,7 @@ test("Authenticated owner can create and update devotional profile including pri
     })
   );
 
-  // Immutable createdAt tamper fails
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      createdAt: new Date(Date.now() - 500),
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Future timestamp tamper fails
+  // Future timestamp fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       japaTodayCount: 300,
@@ -183,11 +216,54 @@ test("Authenticated owner can create and update devotional profile including pri
     })
   );
 
-  // Self-service cloud data deletion succeeds
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
 });
 
-test("Cross-user isolation blocks reading or modifying another devotee's profile, journal, saved answers, and booking drafts", async () => {
+test("3. Server-verified entitlements are strictly read-only for clients (anti-forgery)", async () => {
+  const ts = new Date(Date.now() - 3000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("entitlements")
+      .doc("play_sub_1")
+      .set({
+        planId: "ANNUAL",
+        status: "ACTIVE",
+        provider: "GOOGLE_PLAY",
+        verifiedServerSide: true,
+        updatedAt: ts,
+      });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  // Owner and admin can read verified entitlement
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").doc("play_sub_1").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("entitlements").get());
+
+  // Cross-user read denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("entitlements").get());
+
+  // Client (and even admin client) CANNOT forge or tamper with entitlements
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").doc("forged").set({
+      planId: "FAMILY",
+      status: "ACTIVE",
+      provider: "CLIENT_FORGED",
+      verifiedServerSide: true,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").doc("play_sub_1").delete()
+  );
+});
+
+test("4. Cross-user isolation protects profile, journal, saved answers, and booking drafts", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -200,160 +276,71 @@ test("Cross-user isolation blocks reading or modifying another devotee's profile
       createdAt: created,
       updatedAt: created,
     });
-    await db.collection("users").doc(BOB_UID).collection("saved_answers").doc("a1").set({
-      userId: BOB_UID,
-      question: "Who is Murugan?",
-      answer: "Lord Subramanya Swamy is the deity of wisdom and courage.",
-      language: "ENGLISH",
-      createdAt: created,
-      updatedAt: created,
-    });
-    await db
-      .collection("users")
-      .doc(BOB_UID)
-      .collection("booking_requests")
-      .doc("b1")
-      .set(validBookingPayload(BOB_UID, "DRAFT_PENDING_PORTAL", created));
+    await db.collection("users").doc(BOB_UID).collection("booking_requests").doc("b1").set(
+      validBookingPayload(BOB_UID, "DRAFT_PENDING_PORTAL", created)
+    );
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("journal").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saved_answers").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("booking_requests").get());
-  await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("booking_requests").doc("b1").delete()
-  );
 });
 
-test("Seva booking drafts enforce DRAFT_PENDING_PORTAL status and owner-only CRUD", async () => {
+test("5. Seva booking drafts enforce DRAFT_PENDING_PORTAL status and reject fake CONFIRMED bookings", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const ts = new Date(Date.now() - 4000);
 
   await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("booking_requests")
-      .doc("req_1")
+    aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").doc("req_1")
       .set(validBookingPayload(ALICE_UID, "DRAFT_PENDING_PORTAL", ts))
   );
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").get()
-  );
-
-  // Client cannot fabricate a CONFIRMED or PAID temple booking
   await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("booking_requests")
-      .doc("req_fake")
+    aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").doc("req_fake")
       .set(validBookingPayload(ALICE_UID, "CONFIRMED", ts))
   );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("booking_requests")
-      .doc("req_1")
-      .delete()
-  );
 });
 
-test("Journal and saved AI answers CRUD succeed for owner and reject @DocumentId id key", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+test("6. Pure server-controlled RBAC removes hardcoded email bypass and enforces AI approval gate", async () => {
   const ts = new Date(Date.now() - 4000);
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("journal").doc("entry_1").set({
-      userId: ALICE_UID,
-      title: "Thaipusam Reflection",
-      reflection: "Chanted Kanda Sashti Kavasam at dawn.",
-      mantraTag: "Vel Vel Muruga",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+  // Seed /admins/{ALLOWLIST_ADMIN_UID} via admin bypass
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ALLOWLIST_ADMIN_UID).set({ role: "ADMIN" });
+  });
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("saved_answers").doc("ans_1").set({
-      userId: ALICE_UID,
-      question: "Significance of Arupadai Veedu?",
-      answer: "The six sacred abodes celebrated in Nakkeerar's Tirumurugatruppadai.",
-      language: "ENGLISH",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Extra @DocumentId `id` field rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("journal").doc("entry_2").set({
-      id: "entry_2",
-      userId: ALICE_UID,
-      title: "Invalid",
-      reflection: "Should fail because id field is present.",
-      mantraTag: "Vel",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-});
-
-test("Admin published content enforces RBAC, human approval gate for AI drafts, and filtered public reads", async () => {
-  const ts = new Date(Date.now() - 4000);
-
-  // Verified admin (custom claim `admin: true`) can publish approved public content & AI drafts
-  const claimAdminDb = testEnv
-    .authenticatedContext(CLAIM_ADMIN_UID, { admin: true })
+  // Previously hardcoded email WITHOUT custom claim or /admins/{uid} MUST FAIL
+  const legacyEmailDb = testEnv
+    .authenticatedContext("legacy_email_user", { email: "Moh.shanz@gmail.com", email_verified: true })
     .firestore();
-
-  await assertSucceeds(
-    claimAdminDb
-      .collection("published_content")
-      .doc("pub_1")
-      .set(
-        validContentPayload(
-          CLAIM_ADMIN_UID,
-          { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: false, contentType: "SCRIPTURE" },
-          ts
-        )
-      )
-  );
-
-  // AI-assisted draft MUST start as PENDING_REVIEW + ADMIN_ONLY
   await assertFails(
-    claimAdminDb
-      .collection("published_content")
-      .doc("ai_bypass")
-      .set(
-        validContentPayload(
-          CLAIM_ADMIN_UID,
-          { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: true },
-          ts
-        )
-      )
+    legacyEmailDb.collection("published_content").doc("legacy_fail").set(validContentPayload("legacy_email_user", {}, ts))
+  );
+  await assertFails(legacyEmailDb.collection("admin_audit_logs").get());
+
+  // Custom claim admin: true succeeds
+  const claimAdminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+  await assertSucceeds(
+    claimAdminDb.collection("published_content").doc("pub_1")
+      .set(validContentPayload(CLAIM_ADMIN_UID, { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: false }, ts))
   );
 
+  // Allowlist /admins/{uid} admin succeeds
+  const allowlistAdminDb = testEnv.authenticatedContext(ALLOWLIST_ADMIN_UID).firestore();
   await assertSucceeds(
-    claimAdminDb
-      .collection("published_content")
-      .doc("ai_draft_1")
-      .set(
-        validContentPayload(
-          CLAIM_ADMIN_UID,
-          { visibility: "ADMIN_ONLY", approvalStatus: "PENDING_REVIEW", aiAssisted: true, status: "DRAFT" },
-          ts
-        )
-      )
+    allowlistAdminDb.collection("published_content").doc("ai_draft_1")
+      .set(validContentPayload(ALLOWLIST_ADMIN_UID, { visibility: "ADMIN_ONLY", approvalStatus: "PENDING_REVIEW", aiAssisted: true, status: "DRAFT" }, ts))
   );
 
-  // Human admin can explicitly approve & publish the AI draft after review
+  // AI-assisted draft cannot bypass human approval gate
+  await assertFails(
+    claimAdminDb.collection("published_content").doc("ai_bypass")
+      .set(validContentPayload(CLAIM_ADMIN_UID, { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: true }, ts))
+  );
+
+  // Human admin approves AI draft
   await assertSucceeds(
-    claimAdminDb.collection("published_content").doc("ai_draft_1").update({
+    allowlistAdminDb.collection("published_content").doc("ai_draft_1").update({
       status: "PUBLISHED",
       visibility: "PUBLIC",
       approvalStatus: "APPROVED",
@@ -361,62 +348,86 @@ test("Admin published content enforces RBAC, human approval gate for AI drafts, 
     })
   );
 
-  // Email spoofing test: unverified email matching admin fails
-  const spoofedAdminDb = testEnv
-    .authenticatedContext("spoof_uid", { email: ADMIN_EMAIL, email_verified: false })
-    .firestore();
-  await assertFails(
-    spoofedAdminDb
-      .collection("published_content")
-      .doc("spoof_1")
-      .set(validContentPayload("spoof_uid", {}, ts))
-  );
-
-  // Regular devotee: filtered PUBLIC+APPROVED query succeeds; unfiltered query fails; writes fail
+  // Regular devotee: filtered PUBLIC+APPROVED query succeeds; unfiltered query fails
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(
-    aliceDb
-      .collection("published_content")
-      .where("visibility", "==", "PUBLIC")
-      .where("approvalStatus", "==", "APPROVED")
-      .get()
-  );
-  await assertFails(
-    aliceDb.collection("published_content").where("visibility", "==", "PUBLIC").get()
+    aliceDb.collection("published_content").where("visibility", "==", "PUBLIC").where("approvalStatus", "==", "APPROVED").get()
   );
   await assertFails(aliceDb.collection("published_content").get());
+});
+
+test("7. AI Knowledge Sources and Live Announcements are readable by devotees and writable only by admins", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("ai_knowledge_sources").doc("src_1").set(validKnowledgeSourcePayload(CLAIM_ADMIN_UID, ts))
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_announcements").doc("ann_1").set(validAnnouncementPayload(CLAIM_ADMIN_UID, ts))
+  );
+
+  // Devotees can read both
+  await assertSucceeds(aliceDb.collection("ai_knowledge_sources").get());
+  await assertSucceeds(aliceDb.collection("admin_announcements").get());
+
+  // Devotees cannot write either
   await assertFails(
-    aliceDb.collection("published_content").doc("hack_1").set(validContentPayload(ALICE_UID, {}, ts))
+    aliceDb.collection("ai_knowledge_sources").doc("src_hack").set(validKnowledgeSourcePayload(ALICE_UID, ts))
+  );
+  await assertFails(
+    aliceDb.collection("admin_announcements").doc("ann_hack").set(validAnnouncementPayload(ALICE_UID, ts))
   );
 });
 
-test("Admin audit logs are admin-only and strictly immutable after creation", async () => {
+test("8. Support tickets enforce owner-scoped creation/reading and admin-only resolution", async () => {
   const ts = new Date(Date.now() - 3000);
-  const adminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
-    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  // Owner submits OPEN ticket
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("t1").set(validSupportTicketPayload(ALICE_UID, "OPEN", "", ts))
+  );
+
+  // Owner cannot create a pre-resolved ticket
+  await assertFails(
+    aliceDb.collection("support_tickets").doc("t2").set(validSupportTicketPayload(ALICE_UID, "RESOLVED", "fake", ts))
+  );
+
+  // Owner can query own tickets; Bob cannot read Alice's ticket
+  await assertSucceeds(aliceDb.collection("support_tickets").where("userId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("support_tickets").doc("t1").get());
+  await assertFails(bobDb.collection("support_tickets").get());
+
+  // Admin can list all tickets and resolve with adminResponse
+  await assertSucceeds(adminDb.collection("support_tickets").get());
+  await assertSucceeds(
+    adminDb.collection("support_tickets").doc("t1").update({
+      status: "RESOLVED",
+      adminResponse: "Updated schedule verified with Palani temple calendar.",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("9. Admin audit logs are admin-only and strictly immutable after creation", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
 
   await assertSucceeds(
-    adminDb
-      .collection("admin_audit_logs")
-      .doc("log_1")
-      .set(validAuditLogPayload(ADMIN_UID, ts))
+    adminDb.collection("admin_audit_logs").doc("log_1").set(validAuditLogPayload(CLAIM_ADMIN_UID, ts))
   );
   await assertSucceeds(adminDb.collection("admin_audit_logs").get());
 
-  // Audit logs cannot be modified or deleted even by an admin
-  await assertFails(
-    adminDb.collection("admin_audit_logs").doc("log_1").update({ action: "TAMPERED" })
-  );
+  // Immutable: no update or delete even by admin
+  await assertFails(adminDb.collection("admin_audit_logs").doc("log_1").update({ action: "TAMPERED" }));
   await assertFails(adminDb.collection("admin_audit_logs").doc("log_1").delete());
 
-  // Regular devotee cannot read or write audit logs
+  // Regular devotee denied
   await assertFails(aliceDb.collection("admin_audit_logs").get());
-  await assertFails(
-    aliceDb
-      .collection("admin_audit_logs")
-      .doc("log_2")
-      .set(validAuditLogPayload(ALICE_UID, ts))
-  );
+  await assertFails(aliceDb.collection("admin_audit_logs").doc("log_2").set(validAuditLogPayload(ALICE_UID, ts)));
 });

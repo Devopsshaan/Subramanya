@@ -30,16 +30,13 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Pure server-controlled RBAC: ZERO hardcoded emails!
+    // Admin privileges require either Firebase Auth custom claim `admin == true`
+    // or a server-provisioned `/admins/{uid}` allowlist document.
     function isAdmin() {
       return isSignedIn() && (
         ('admin' in request.auth.token && request.auth.token.admin == true) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          'email' in request.auth.token &&
-          'email_verified' in request.auth.token &&
-          request.auth.token.email == 'Moh.shanz@gmail.com' &&
-          request.auth.token.email_verified == true
-        )
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -66,11 +63,14 @@ service cloud.firestore {
              data.readingStreakDays is int && data.readingStreakDays >= 0 && data.readingStreakDays <= 36500 &&
              data.reminderEnabled is bool &&
              data.reminderTime is string && data.reminderTime.size() >= 1 && data.reminderTime.size() <= 16 &&
+             // Client profile can only toggle FREE or SANDBOX_PREMIUM preview;
+             // real paid entitlements are strictly server-written under /users/{uid}/entitlements
              data.subscriptionTier is string && data.subscriptionTier in ['FREE', 'SANDBOX_PREMIUM'] &&
              (!('personalizationEnabled' in data) || data.personalizationEnabled is bool) &&
              (!('reducedMotionEnabled' in data) || data.reducedMotionEnabled is bool) &&
              isValidStringList(data.visitedTemples, 20) &&
              isValidStringList(data.favoriteStreamIds, 30) &&
+             (!('subscribedAlertTempleIds' in data) || isValidStringList(data.subscribedAlertTempleIds, 30)) &&
              isValidStringList(data.bookmarkedVerseIds, 50) &&
              data.kavasamLastVerseIndex is int && data.kavasamLastVerseIndex >= 0 && data.kavasamLastVerseIndex <= 500 &&
              isValidStringList(data.watchedVideoIds, 50) &&
@@ -141,6 +141,40 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidAiKnowledgeSource(data, expectedUid) {
+      return data.scripture is string && data.scripture.size() >= 1 && data.scripture.size() <= 160 &&
+             data.tradition is string && data.tradition.size() >= 1 && data.tradition.size() <= 100 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160 &&
+             data.primarySummary is string && data.primarySummary.size() >= 10 && data.primarySummary.size() <= 1500 &&
+             data.traditionalCommentary is string && data.traditionalCommentary.size() <= 1500 &&
+             isValidStringList(data.keywords, 20) &&
+             data.verifiedBy is string && data.verifiedBy == expectedUid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupportTicket(data, expectedUid) {
+      return data.userId is string && data.userId == expectedUid &&
+             data.userDisplayName is string && data.userDisplayName.size() >= 1 && data.userDisplayName.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120 &&
+             data.message is string && data.message.size() >= 5 && data.message.size() <= 2000 &&
+             data.status is string && data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             data.adminResponse is string && data.adminResponse.size() <= 1500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminAnnouncement(data, expectedUid) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.active is bool &&
+             data.publishedBy is string && data.publishedBy == expectedUid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- COLLECTION RULES ---
 
     match /admins/{adminUid} {
@@ -159,7 +193,7 @@ service cloud.firestore {
                          'japaCountTotal', 'japaTodayCount', 'japaTarget',
                          'readingStreakDays', 'reminderEnabled', 'reminderTime',
                          'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
-                         'visitedTemples', 'favoriteStreamIds',
+                         'visitedTemples', 'favoriteStreamIds', 'subscribedAlertTempleIds',
                          'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -168,7 +202,7 @@ service cloud.firestore {
                          'japaCountTotal', 'japaTodayCount', 'japaTarget',
                          'readingStreakDays', 'reminderEnabled', 'reminderTime',
                          'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
-                         'visitedTemples', 'favoriteStreamIds',
+                         'visitedTemples', 'favoriteStreamIds', 'subscribedAlertTempleIds',
                          'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -181,19 +215,25 @@ service cloud.firestore {
                        isValidUserDevotionalProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action: Update devotional preferences, accessibility, privacy & progress
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'displayName', 'preferredLanguage',
                            'japaCountTotal', 'japaTodayCount', 'japaTarget',
                            'readingStreakDays', 'reminderEnabled', 'reminderTime',
                            'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
-                           'visitedTemples', 'favoriteStreamIds',
+                           'visitedTemples', 'favoriteStreamIds', 'subscribedAlertTempleIds',
                            'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                            'updatedAt'
                          ])
                        );
 
       allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Server-verified paid subscription entitlements (strictly read-only to clients)
+      match /entitlements/{entitlementId} {
+        allow get: if isValidId(userId) && isValidId(entitlementId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update, delete: if false;
+      }
 
       match /journal/{entryId} {
         allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
@@ -309,6 +349,84 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isValidId(contentId) && isAdmin();
+    }
+
+    match /ai_knowledge_sources/{sourceId} {
+      allow get: if isValidId(sourceId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(sourceId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll([
+                         'scripture', 'tradition', 'topic', 'primarySummary',
+                         'traditionalCommentary', 'keywords', 'verifiedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'scripture', 'tradition', 'topic', 'primarySummary',
+                         'traditionalCommentary', 'keywords', 'verifiedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAiKnowledgeSource(incoming(), request.auth.uid);
+
+      allow update: if isValidId(sourceId) &&
+                       isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAiKnowledgeSource(incoming(), request.auth.uid);
+
+      allow delete: if isValidId(sourceId) && isAdmin();
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() &&
+                    (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(ticketId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'userId', 'userDisplayName', 'category', 'subject',
+                         'message', 'status', 'adminResponse', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userDisplayName', 'category', 'subject',
+                         'message', 'status', 'adminResponse', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().status == 'OPEN' &&
+                       incoming().adminResponse == '' &&
+                       isValidSupportTicket(incoming(), request.auth.uid);
+
+      allow update: if isValidId(ticketId) &&
+                       isAdmin() &&
+                       incoming().userId == existing().userId &&
+                       incoming().userDisplayName == existing().userDisplayName &&
+                       incoming().category == existing().category &&
+                       incoming().subject == existing().subject &&
+                       incoming().message == existing().message &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminResponse', 'updatedAt']) &&
+                       isValidSupportTicket(incoming(), existing().userId);
+
+      allow delete: if isValidId(ticketId) &&
+                       (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /admin_announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(announcementId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll(['title', 'message', 'category', 'active', 'publishedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'category', 'active', 'publishedBy', 'createdAt', 'updatedAt']) &&
+                       isValidAdminAnnouncement(incoming(), request.auth.uid);
+
+      allow update: if isValidId(announcementId) &&
+                       isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().publishedBy == existing().publishedBy &&
+                       isValidAdminAnnouncement(incoming(), existing().publishedBy);
+
+      allow delete: if isValidId(announcementId) && isAdmin();
     }
 
     match /admin_audit_logs/{logId} {

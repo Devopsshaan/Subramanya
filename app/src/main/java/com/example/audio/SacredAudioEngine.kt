@@ -25,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -36,6 +37,7 @@ data class AudioPlaybackState(
     val activeTitle: String = "",
     val isPlaying: Boolean = false,
     val droneActive: Boolean = false,
+    val spatialZoneLabel: String = "Sanctum",
     val repeatEnabled: Boolean = false,
     val speed: Float = 1.0f,
     val sleepTimerMinutes: Int = 0
@@ -51,6 +53,10 @@ class SacredAudioEngine(context: Context) {
     private var sleepTimerJob: Job? = null
     private var currentChantText: String = ""
     private var currentLanguage: AppLanguage = AppLanguage.ENGLISH
+    @Volatile
+    private var currentSpatialPan: Float = 0f // -1f left .. +1f right
+    @Volatile
+    private var currentSpatialGain: Float = 1f // 0.45f far .. 1.0f sanctum
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -79,30 +85,55 @@ class SacredAudioEngine(context: Context) {
         }
     }
 
-    fun playTempleBell() {
+    /**
+     * Updates stereo spatialization parameters when the devotee moves between 3D temple zones.
+     * pan: -1f (left) to +1f (right); distanceFactor: 0f (closest) to 1f (outer courtyard).
+     */
+    fun updateSpatialListener(zoneLabel: String, pan: Float = 0f, distanceFactor: Float = 0.2f) {
+        currentSpatialPan = pan.coerceIn(-1f, 1f)
+        currentSpatialGain = (1f - distanceFactor.coerceIn(0f, 1f) * 0.48f).coerceIn(0.45f, 1f)
+        _state.value = _state.value.copy(spatialZoneLabel = zoneLabel)
+    }
+
+    /**
+     * Synthesizes a resonant stereo South Indian bronze temple bell with spatial panning and
+     * distance-attenuated reverberation tail.
+     */
+    fun playTempleBell(pan: Float = currentSpatialPan, distanceFactor: Float = 0.15f) {
         triggerHaptic(35L)
+        val clampedPan = pan.coerceIn(-1f, 1f)
+        val gain = (1f - distanceFactor.coerceIn(0f, 1f) * 0.45f).coerceIn(0.45f, 1f)
+        val leftGain = cos(((clampedPan + 1f) * 0.25f) * PI).toFloat() * gain
+        val rightGain = sin(((clampedPan + 1f) * 0.25f) * PI).toFloat() * gain
+
         scope.launch {
             try {
-                val durationSec = 1.6
-                val numSamples = (SAMPLE_RATE * durationSec).toInt()
-                val buffer = ShortArray(numSamples)
-                val partials = doubleArrayOf(528.0, 1056.0, 1584.0, 2140.0, 2810.0)
-                val weights = doubleArrayOf(0.50, 0.28, 0.16, 0.10, 0.06)
-                val decays = doubleArrayOf(1.9, 2.8, 3.6, 4.8, 6.2)
+                val durationSec = 1.85
+                val numFrames = (SAMPLE_RATE * durationSec).toInt()
+                val stereoBuffer = ShortArray(numFrames * 2)
+                val partials = doubleArrayOf(528.0, 1056.0, 1584.0, 2140.0, 2810.0, 3420.0)
+                val weights = doubleArrayOf(0.48, 0.26, 0.15, 0.09, 0.05, 0.03)
+                val decays = doubleArrayOf(1.65, 2.4, 3.2, 4.4, 5.8, 7.0)
 
-                for (i in 0 until numSamples) {
+                for (i in 0 until numFrames) {
                     val t = i.toDouble() / SAMPLE_RATE
                     var sample = 0.0
                     for (p in partials.indices) {
                         sample += weights[p] * sin(2.0 * PI * partials[p] * t) * exp(-decays[p] * t)
                     }
+                    // Gentle temple mandapam stone shimmer echo
+                    val echo = if (i > 2205) {
+                        val tEcho = (i - 2205).toDouble() / SAMPLE_RATE
+                        0.18 * sin(2.0 * PI * 528.0 * tEcho) * exp(-2.2 * tEcho)
+                    } else 0.0
                     val attack = if (t < 0.008) t / 0.008 else 1.0
-                    val scaled = (sample * attack * 26000.0).toInt().coerceIn(-32767, 32767)
-                    buffer[i] = scaled.toShort()
+                    val mono = (sample + echo) * attack * 26000.0
+                    stereoBuffer[i * 2] = (mono * leftGain).toInt().coerceIn(-32767, 32767).toShort()
+                    stereoBuffer[i * 2 + 1] = (mono * rightGain).toInt().coerceIn(-32767, 32767).toShort()
                 }
-                playOneShotPcm(buffer)
+                playOneShotStereoPcm(stereoBuffer)
             } catch (e: Exception) {
-                Log.w(TAG, "Bell synthesis skipped: ${e.message}")
+                Log.w(TAG, "Spatial bell synthesis skipped: ${e.message}")
             }
         }
     }
@@ -144,26 +175,16 @@ class SacredAudioEngine(context: Context) {
         droneJob = scope.launch {
             var track: AudioTrack? = null
             try {
-                val chunkSamples = SAMPLE_RATE // 1 second loop
-                val pcm = ShortArray(chunkSamples)
+                val chunkFrames = SAMPLE_RATE // 1 second stereo loop
+                val pcm = ShortArray(chunkFrames * 2)
                 val fifth = baseFreqHz * 1.5
                 val octave = baseFreqHz * 2.0
-                for (i in 0 until chunkSamples) {
-                    val t = i.toDouble() / SAMPLE_RATE
-                    val shimmer = 0.85 + 0.15 * sin(2.0 * PI * 0.5 * t)
-                    val wave = (
-                        0.45 * sin(2.0 * PI * baseFreqHz * t) +
-                            0.28 * sin(2.0 * PI * fifth * t) +
-                            0.18 * sin(2.0 * PI * octave * t) +
-                            0.09 * sin(2.0 * PI * octave * 1.5 * t)
-                        ) * shimmer
-                    pcm[i] = (wave * 7200.0).toInt().coerceIn(-32767, 32767).toShort()
-                }
+
                 val minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.CHANNEL_OUT_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(chunkSamples * 2)
+                ).coerceAtLeast(pcm.size * 2)
 
                 track = AudioTrack.Builder()
                     .setAudioAttributes(
@@ -176,18 +197,36 @@ class SacredAudioEngine(context: Context) {
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                             .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                             .build()
                     )
                     .setBufferSizeInBytes(minBuf)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 track.play()
+
                 while (isActive) {
+                    val pan = currentSpatialPan
+                    val gain = currentSpatialGain
+                    val lGain = cos(((pan + 1f) * 0.25f) * PI).toFloat() * gain
+                    val rGain = sin(((pan + 1f) * 0.25f) * PI).toFloat() * gain
+                    for (i in 0 until chunkFrames) {
+                        val t = i.toDouble() / SAMPLE_RATE
+                        val shimmerL = 0.86 + 0.14 * sin(2.0 * PI * 0.5 * t)
+                        val shimmerR = 0.86 + 0.14 * cos(2.0 * PI * 0.5 * t)
+                        val core = (
+                            0.44 * sin(2.0 * PI * baseFreqHz * t) +
+                                0.28 * sin(2.0 * PI * fifth * t) +
+                                0.18 * sin(2.0 * PI * octave * t) +
+                                0.10 * sin(2.0 * PI * octave * 1.5 * t)
+                            ) * 7200.0
+                        pcm[i * 2] = (core * shimmerL * lGain).toInt().coerceIn(-32767, 32767).toShort()
+                        pcm[i * 2 + 1] = (core * shimmerR * rGain).toInt().coerceIn(-32767, 32767).toShort()
+                    }
                     track.write(pcm, 0, pcm.size)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Tanpura drone unavailable: ${e.message}")
+                Log.w(TAG, "Spatial tanpura drone unavailable: ${e.message}")
             } finally {
                 try {
                     track?.stop()
@@ -272,10 +311,10 @@ class SacredAudioEngine(context: Context) {
         _state.value = _state.value.copy(isPlaying = false)
     }
 
-    private fun playOneShotPcm(buffer: ShortArray) {
+    private fun playOneShotStereoPcm(buffer: ShortArray) {
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(buffer.size * 2)
         val track = AudioTrack.Builder()
@@ -289,7 +328,7 @@ class SacredAudioEngine(context: Context) {
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
             .setBufferSizeInBytes(minBuf)
@@ -297,7 +336,7 @@ class SacredAudioEngine(context: Context) {
             .build()
         track.write(buffer, 0, buffer.size)
         track.play()
-        Thread.sleep((buffer.size * 1000L / SAMPLE_RATE) + 120L)
+        Thread.sleep(((buffer.size / 2) * 1000L / SAMPLE_RATE) + 120L)
         track.stop()
         track.release()
     }

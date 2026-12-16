@@ -3,9 +3,11 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdminAnnouncement
 import com.example.data.AdminAuditLog
 import com.example.data.AdminContentType
 import com.example.data.AdminPublishedContent
+import com.example.data.AiKnowledgeSource
 import com.example.data.AppLanguage
 import com.example.data.BillingGateway
 import com.example.data.CinemaItem
@@ -15,13 +17,15 @@ import com.example.data.MuruganCatalog
 import com.example.data.MuruganRepository
 import com.example.data.SandboxBillingGateway
 import com.example.data.SavedAiAnswer
+import com.example.data.ServerSubscriptionEntitlement
 import com.example.data.SevaBookingRequest
 import com.example.data.StreamAvailabilityStatus
 import com.example.data.SubscriptionTier
+import com.example.data.SupportTicket
 import com.example.data.UserDevotionalProfile
+import com.example.data.YouTubeLiveDiscoveryService
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,11 +36,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 private const val TAG = "MuruganViewModel"
 
@@ -63,14 +63,11 @@ class MuruganViewModel(
     private val _isAdmin = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
-
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _billingNotice = MutableStateFlow<String?>(null)
+    val billingNotice: StateFlow<String?> = _billingNotice.asStateFlow()
 
     private val _streamChecks = MutableStateFlow<Map<String, StreamCheckStatus>>(emptyMap())
     val streamChecks: StateFlow<Map<String, StreamCheckStatus>> = _streamChecks.asStateFlow()
@@ -85,16 +82,13 @@ class MuruganViewModel(
     private val _guestJournal = MutableStateFlow<List<DevotionalJournalEntry>>(emptyList())
     private val _guestSavedAnswers = MutableStateFlow<List<SavedAiAnswer>>(emptyList())
     private val _guestBookingRequests = MutableStateFlow<List<SevaBookingRequest>>(emptyList())
+    private val _guestSupportTickets = MutableStateFlow<List<SupportTicket>>(emptyList())
 
     val profileState: StateFlow<DataUiState<UserDevotionalProfile>> =
         if (isGuestMode || repository == null) {
             _guestProfile
                 .map<UserDevotionalProfile, DataUiState<UserDevotionalProfile>> { DataUiState.Success(it) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Success(_guestProfile.value)
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Success(_guestProfile.value))
         } else {
             repository.observeProfile(currentUserId)
                 .map<UserDevotionalProfile?, DataUiState<UserDevotionalProfile>> { profile ->
@@ -113,151 +107,107 @@ class MuruganViewModel(
                     Log.w(TAG, "Error observing profile", root)
                     emit(DataUiState.Error(root.message ?: "Unable to sync devotional profile"))
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Loading
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
+        }
+
+    val entitlementsState: StateFlow<List<ServerSubscriptionEntitlement>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<ServerSubscriptionEntitlement>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeEntitlements(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
         }
 
     val journalState: StateFlow<DataUiState<List<DevotionalJournalEntry>>> =
         if (isGuestMode || repository == null) {
             _guestJournal
                 .map<List<DevotionalJournalEntry>, DataUiState<List<DevotionalJournalEntry>>> { DataUiState.Success(it) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Success(emptyList())
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Success(emptyList()))
         } else {
             repository.observeJournalEntries(currentUserId)
-                .map<List<DevotionalJournalEntry>, DataUiState<List<DevotionalJournalEntry>>> {
-                    DataUiState.Success(it)
-                }
+                .map<List<DevotionalJournalEntry>, DataUiState<List<DevotionalJournalEntry>>> { DataUiState.Success(it) }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    val root = fsError ?: error
-                    Log.w(TAG, "Error observing journal", root)
-                    emit(DataUiState.Error(root.message ?: "Unable to load devotional journal"))
+                    emit(DataUiState.Error((fsError ?: error).message ?: "Unable to load devotional journal"))
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Loading
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
         }
 
     val savedAnswersState: StateFlow<DataUiState<List<SavedAiAnswer>>> =
         if (isGuestMode || repository == null) {
             _guestSavedAnswers
                 .map<List<SavedAiAnswer>, DataUiState<List<SavedAiAnswer>>> { DataUiState.Success(it) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Success(emptyList())
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Success(emptyList()))
         } else {
             repository.observeSavedAnswers(currentUserId)
-                .map<List<SavedAiAnswer>, DataUiState<List<SavedAiAnswer>>> {
-                    DataUiState.Success(it)
-                }
+                .map<List<SavedAiAnswer>, DataUiState<List<SavedAiAnswer>>> { DataUiState.Success(it) }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    val root = fsError ?: error
-                    Log.w(TAG, "Error observing saved AI answers", root)
-                    emit(DataUiState.Error(root.message ?: "Unable to load saved scripture answers"))
+                    emit(DataUiState.Error((fsError ?: error).message ?: "Unable to load saved scripture answers"))
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Loading
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
         }
 
     val bookingRequestsState: StateFlow<DataUiState<List<SevaBookingRequest>>> =
         if (isGuestMode || repository == null) {
             _guestBookingRequests
                 .map<List<SevaBookingRequest>, DataUiState<List<SevaBookingRequest>>> { DataUiState.Success(it) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Success(emptyList())
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Success(emptyList()))
         } else {
             repository.observeBookingRequests(currentUserId)
-                .map<List<SevaBookingRequest>, DataUiState<List<SevaBookingRequest>>> {
-                    DataUiState.Success(it)
-                }
+                .map<List<SevaBookingRequest>, DataUiState<List<SevaBookingRequest>>> { DataUiState.Success(it) }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    val root = fsError ?: error
-                    Log.w(TAG, "Error observing booking drafts", root)
-                    emit(DataUiState.Error(root.message ?: "Unable to load temple seva drafts"))
+                    emit(DataUiState.Error((fsError ?: error).message ?: "Unable to load temple seva drafts"))
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Loading
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
         }
 
     val publicPublishedContent: StateFlow<List<AdminPublishedContent>> =
         if (isGuestMode || repository == null) {
             flowOf(emptyList<AdminPublishedContent>()).stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = emptyList()
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
             )
         } else {
             repository.observePublicPublishedContent(currentUserId)
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    Log.w(TAG, "Error observing published content", fsError ?: error)
                     emit(emptyList())
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = emptyList()
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
         }
 
     val adminContentState: StateFlow<DataUiState<List<AdminPublishedContent>>> =
         if (isGuestMode || repository == null) {
             flowOf<DataUiState<List<AdminPublishedContent>>>(DataUiState.Success(emptyList())).stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = DataUiState.Success(emptyList())
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Success(emptyList())
             )
         } else {
             repository.observeAllAdminContent(currentUserId)
-                .map<List<AdminPublishedContent>, DataUiState<List<AdminPublishedContent>>> {
-                    DataUiState.Success(it)
-                }
+                .map<List<AdminPublishedContent>, DataUiState<List<AdminPublishedContent>>> { DataUiState.Success(it) }
                 .catch { error ->
                     val fsError = unwrapFirestoreError(error)
                     if (fsError == null && error is CancellationException) throw error
-                    val root = fsError ?: error
-                    Log.w(TAG, "Error observing admin content", root)
-                    emit(DataUiState.Error(root.message ?: "Admin feed unavailable"))
+                    emit(DataUiState.Error((fsError ?: error).message ?: "Admin feed unavailable"))
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = DataUiState.Loading
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
         }
 
     val adminAuditLogsState: StateFlow<List<AdminAuditLog>> =
         if (isGuestMode || repository == null) {
             flowOf(emptyList<AdminAuditLog>()).stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = emptyList()
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
             )
         } else {
             repository.observeAdminAuditLogs(currentUserId)
@@ -266,11 +216,65 @@ class MuruganViewModel(
                     if (fsError == null && error is CancellationException) throw error
                     emit(emptyList())
                 }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = emptyList()
-                )
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
+    val aiKnowledgeSources: StateFlow<List<AiKnowledgeSource>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<AiKnowledgeSource>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeAiKnowledgeSources(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
+    val userSupportTickets: StateFlow<List<SupportTicket>> =
+        if (isGuestMode || repository == null) {
+            _guestSupportTickets.asStateFlow()
+        } else {
+            repository.observeUserSupportTickets(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
+    val allSupportTickets: StateFlow<List<SupportTicket>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<SupportTicket>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeAllSupportTickets(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
+    val announcementsState: StateFlow<List<AdminAnnouncement>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<AdminAnnouncement>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeAdminAnnouncements(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
         }
 
     init {
@@ -292,6 +296,10 @@ class MuruganViewModel(
         _statusBanner.value = null
     }
 
+    fun clearBillingNotice() {
+        _billingNotice.value = null
+    }
+
     fun setLanguage(language: AppLanguage) {
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(preferredLanguage = language.name) }
@@ -299,10 +307,7 @@ class MuruganViewModel(
             return
         }
         viewModelScope.launch {
-            val res = repository.updateProfileFields(
-                currentUserId,
-                mapOf("preferredLanguage" to language.name)
-            )
+            val res = repository.updateProfileFields(currentUserId, mapOf("preferredLanguage" to language.name))
             _statusBanner.value = if (res.isSuccess) {
                 "Language set to ${language.displayName} (${language.nativeLabel})"
             } else {
@@ -314,24 +319,13 @@ class MuruganViewModel(
     fun setPersonalizationEnabled(enabled: Boolean) {
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(personalizationEnabled = enabled) }
-            _statusBanner.value = if (enabled) {
-                "Personalised devotional recommendations enabled"
-            } else {
-                "Personalised recommendations paused"
-            }
+            _statusBanner.value = if (enabled) "Personalised devotional recommendations enabled" else "Personalised recommendations paused"
             return
         }
         viewModelScope.launch {
-            val res = repository.updateProfileFields(
-                currentUserId,
-                mapOf("personalizationEnabled" to enabled)
-            )
+            val res = repository.updateProfileFields(currentUserId, mapOf("personalizationEnabled" to enabled))
             if (res.isSuccess) {
-                _statusBanner.value = if (enabled) {
-                    "Personalised devotional recommendations enabled"
-                } else {
-                    "Personalised recommendations paused"
-                }
+                _statusBanner.value = if (enabled) "Personalised devotional recommendations enabled" else "Personalised recommendations paused"
             }
         }
     }
@@ -339,24 +333,13 @@ class MuruganViewModel(
     fun setReducedMotionEnabled(enabled: Boolean) {
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(reducedMotionEnabled = enabled) }
-            _statusBanner.value = if (enabled) {
-                "Reduced Motion enabled for calmer transitions"
-            } else {
-                "Cinematic motion restored"
-            }
+            _statusBanner.value = if (enabled) "Reduced Motion enabled for calmer transitions" else "Cinematic motion restored"
             return
         }
         viewModelScope.launch {
-            val res = repository.updateProfileFields(
-                currentUserId,
-                mapOf("reducedMotionEnabled" to enabled)
-            )
+            val res = repository.updateProfileFields(currentUserId, mapOf("reducedMotionEnabled" to enabled))
             if (res.isSuccess) {
-                _statusBanner.value = if (enabled) {
-                    "Reduced Motion enabled for calmer transitions"
-                } else {
-                    "Cinematic motion restored"
-                }
+                _statusBanner.value = if (enabled) "Reduced Motion enabled for calmer transitions" else "Cinematic motion restored"
             }
         }
     }
@@ -370,30 +353,17 @@ class MuruganViewModel(
 
         if (isGuestMode || repository == null) {
             _guestProfile.update {
-                it.copy(
-                    japaTodayCount = newToday,
-                    japaCountTotal = newTotal,
-                    readingStreakDays = newStreak
-                )
+                it.copy(japaTodayCount = newToday, japaCountTotal = newTotal, readingStreakDays = newStreak)
             }
-            if (completedCycle) {
-                _statusBanner.value = "Sadhana milestone reached! ${current.japaTarget} Japa completed."
-            }
+            if (completedCycle) _statusBanner.value = "Sadhana milestone reached! ${current.japaTarget} Japa completed."
             return
         }
-
         viewModelScope.launch {
             repository.updateProfileFields(
                 currentUserId,
-                mapOf(
-                    "japaTodayCount" to newToday,
-                    "japaCountTotal" to newTotal,
-                    "readingStreakDays" to newStreak
-                )
+                mapOf("japaTodayCount" to newToday, "japaCountTotal" to newTotal, "readingStreakDays" to newStreak)
             )
-            if (completedCycle) {
-                _statusBanner.value = "Sadhana milestone reached! ${current.japaTarget} Japa completed."
-            }
+            if (completedCycle) _statusBanner.value = "Sadhana milestone reached! ${current.japaTarget} Japa completed."
         }
     }
 
@@ -424,33 +394,19 @@ class MuruganViewModel(
         val safeTime = time.trim().ifBlank { "06:00" }.take(16)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(reminderEnabled = enabled, reminderTime = safeTime) }
-            _statusBanner.value = if (enabled) {
-                "Gentle daily prayer reminder set for $safeTime"
-            } else {
-                "Daily prayer reminder paused"
-            }
+            _statusBanner.value = if (enabled) "Gentle daily prayer reminder set for $safeTime" else "Daily prayer reminder paused"
             return
         }
         viewModelScope.launch {
-            repository.updateProfileFields(
-                currentUserId,
-                mapOf("reminderEnabled" to enabled, "reminderTime" to safeTime)
-            )
-            _statusBanner.value = if (enabled) {
-                "Gentle daily prayer reminder set for $safeTime"
-            } else {
-                "Daily prayer reminder paused"
-            }
+            repository.updateProfileFields(currentUserId, mapOf("reminderEnabled" to enabled, "reminderTime" to safeTime))
+            _statusBanner.value = if (enabled) "Gentle daily prayer reminder set for $safeTime" else "Daily prayer reminder paused"
         }
     }
 
     fun toggleTempleVisited(templeId: String) {
         val current = currentProfileOrDefault()
-        val updated = if (templeId in current.visitedTemples) {
-            current.visitedTemples - templeId
-        } else {
-            (current.visitedTemples + templeId).distinct().take(20)
-        }
+        val updated = if (templeId in current.visitedTemples) current.visitedTemples - templeId
+        else (current.visitedTemples + templeId).distinct().take(20)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(visitedTemples = updated) }
             return
@@ -462,11 +418,8 @@ class MuruganViewModel(
 
     fun toggleFavoriteStream(streamId: String) {
         val current = currentProfileOrDefault()
-        val updated = if (streamId in current.favoriteStreamIds) {
-            current.favoriteStreamIds - streamId
-        } else {
-            (current.favoriteStreamIds + streamId).distinct().take(30)
-        }
+        val updated = if (streamId in current.favoriteStreamIds) current.favoriteStreamIds - streamId
+        else (current.favoriteStreamIds + streamId).distinct().take(30)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(favoriteStreamIds = updated) }
             return
@@ -476,13 +429,25 @@ class MuruganViewModel(
         }
     }
 
+    fun toggleTempleAlert(templeId: String) {
+        val current = currentProfileOrDefault()
+        val enabled = templeId !in current.subscribedAlertTempleIds
+        val updated = if (!enabled) current.subscribedAlertTempleIds - templeId
+        else (current.subscribedAlertTempleIds + templeId).distinct().take(30)
+        _statusBanner.value = if (enabled) "Puja & festival alert enabled for this temple" else "Temple alert muted"
+        if (isGuestMode || repository == null) {
+            _guestProfile.update { it.copy(subscribedAlertTempleIds = updated) }
+            return
+        }
+        viewModelScope.launch {
+            repository.updateProfileFields(currentUserId, mapOf("subscribedAlertTempleIds" to updated))
+        }
+    }
+
     fun toggleVerseBookmark(verseId: String) {
         val current = currentProfileOrDefault()
-        val updated = if (verseId in current.bookmarkedVerseIds) {
-            current.bookmarkedVerseIds - verseId
-        } else {
-            (current.bookmarkedVerseIds + verseId).distinct().take(50)
-        }
+        val updated = if (verseId in current.bookmarkedVerseIds) current.bookmarkedVerseIds - verseId
+        else (current.bookmarkedVerseIds + verseId).distinct().take(50)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(bookmarkedVerseIds = updated) }
             return
@@ -518,22 +483,53 @@ class MuruganViewModel(
 
     fun updateSubscriptionTier(tier: SubscriptionTier) {
         val outcome = billingGateway.requestTierChange(tier)
+        if (outcome.isError) {
+            _billingNotice.value = outcome.summaryMessage
+            _statusBanner.value = outcome.summaryMessage
+            return
+        }
+        _billingNotice.value = null
+        val persistedTier = if (outcome.targetTier == SubscriptionTier.SANDBOX_PREMIUM) {
+            SubscriptionTier.SANDBOX_PREMIUM.name
+        } else {
+            SubscriptionTier.FREE.name
+        }
         if (isGuestMode || repository == null) {
-            _guestProfile.update { it.copy(subscriptionTier = outcome.targetTier.name) }
+            _guestProfile.update { it.copy(subscriptionTier = persistedTier) }
             _statusBanner.value = outcome.summaryMessage
             return
         }
         viewModelScope.launch {
-            val res = repository.updateProfileFields(
-                currentUserId,
-                mapOf("subscriptionTier" to outcome.targetTier.name)
-            )
-            _statusBanner.value = if (res.isSuccess) {
-                outcome.summaryMessage
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Unable to update membership"
-            }
+            val res = repository.updateProfileFields(currentUserId, mapOf("subscriptionTier" to persistedTier))
+            _statusBanner.value = if (res.isSuccess) outcome.summaryMessage
+            else res.exceptionOrNull()?.localizedMessage ?: "Unable to update membership"
         }
+    }
+
+    fun restorePurchases() {
+        val outcome = billingGateway.restorePurchases(entitlementsState.value)
+        _billingNotice.value = if (outcome.serverReceiptVerified) null else outcome.summaryMessage
+        _statusBanner.value = outcome.summaryMessage
+    }
+
+    fun cancelSubscription() {
+        val outcome = billingGateway.cancelSubscription()
+        _billingNotice.value = null
+        if (isGuestMode || repository == null) {
+            _guestProfile.update { it.copy(subscriptionTier = SubscriptionTier.FREE.name) }
+            _statusBanner.value = outcome.summaryMessage
+            return
+        }
+        viewModelScope.launch {
+            repository.updateProfileFields(currentUserId, mapOf("subscriptionTier" to SubscriptionTier.FREE.name))
+            _statusBanner.value = outcome.summaryMessage
+        }
+    }
+
+    fun simulatePaymentFailure(attemptedTier: SubscriptionTier = SubscriptionTier.MONTHLY) {
+        val outcome = billingGateway.simulatePaymentFailure(attemptedTier)
+        _billingNotice.value = outcome.summaryMessage
+        _statusBanner.value = outcome.summaryMessage
     }
 
     fun createBookingRequest(
@@ -597,9 +593,7 @@ class MuruganViewModel(
         }
         viewModelScope.launch {
             val res = repository.cancelBookingRequest(currentUserId, requestId)
-            if (res.isSuccess) {
-                _statusBanner.value = "Seva draft removed"
-            }
+            if (res.isSuccess) _statusBanner.value = "Seva draft removed"
         }
     }
 
@@ -621,11 +615,8 @@ class MuruganViewModel(
         }
         viewModelScope.launch {
             val res = repository.addJournalEntry(currentUserId, cleanTitle, cleanReflection, mantraTag)
-            _statusBanner.value = if (res.isSuccess) {
-                "Journal reflection saved to your devotional diary"
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Failed to save reflection"
-            }
+            _statusBanner.value = if (res.isSuccess) "Journal reflection saved to your devotional diary"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to save reflection"
         }
     }
 
@@ -634,9 +625,7 @@ class MuruganViewModel(
             _guestJournal.update { list -> list.filterNot { it.id == entryId } }
             return
         }
-        viewModelScope.launch {
-            repository.deleteJournalEntry(currentUserId, entryId)
-        }
+        viewModelScope.launch { repository.deleteJournalEntry(currentUserId, entryId) }
     }
 
     fun saveAiAnswer(question: String, answer: String, language: AppLanguage) {
@@ -654,11 +643,8 @@ class MuruganViewModel(
         }
         viewModelScope.launch {
             val res = repository.saveAiAnswer(currentUserId, question, answer, language)
-            _statusBanner.value = if (res.isSuccess) {
-                "Answer saved to your Scripture Library"
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Failed to save answer"
-            }
+            _statusBanner.value = if (res.isSuccess) "Answer saved to your Scripture Library"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to save answer"
         }
     }
 
@@ -667,12 +653,102 @@ class MuruganViewModel(
             _guestSavedAnswers.update { list -> list.filterNot { it.id == answerId } }
             return
         }
+        viewModelScope.launch { repository.deleteSavedAnswer(currentUserId, answerId) }
+    }
+
+    fun submitSupportTicket(category: String, subject: String, message: String) {
+        val cleanSubject = subject.trim().take(120)
+        val cleanMessage = message.trim().take(2000)
+        if (cleanSubject.isBlank() || cleanMessage.length < 5) {
+            _statusBanner.value = "Please enter a subject and message (at least 5 characters)."
+            return
+        }
+        if (isGuestMode || repository == null) {
+            val localTicket = SupportTicket(
+                id = UUID.randomUUID().toString(),
+                userId = currentUserId,
+                userDisplayName = _guestProfile.value.displayName,
+                category = category,
+                subject = cleanSubject,
+                message = cleanMessage,
+                status = "OPEN"
+            )
+            _guestSupportTickets.update { listOf(localTicket) + it }
+            _statusBanner.value = "Support note saved locally. Sign in with Google to send tickets to temple curators."
+            return
+        }
         viewModelScope.launch {
-            repository.deleteSavedAnswer(currentUserId, answerId)
+            val res = repository.submitSupportTicket(
+                userId = currentUserId,
+                userDisplayName = currentProfileOrDefault().displayName,
+                category = category,
+                subject = cleanSubject,
+                message = cleanMessage
+            )
+            _statusBanner.value = if (res.isSuccess) "Support ticket submitted to Murugan Bhakti curators"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to submit ticket"
         }
     }
 
-    fun deleteAllMyData(onCompleted: () -> Unit = {}) {
+    fun resolveSupportTicket(ticket: SupportTicket, status: String, adminResponse: String) {
+        if (isGuestMode || repository == null) return
+        viewModelScope.launch {
+            val res = repository.resolveSupportTicket(ticket.id, status, adminResponse, ticket.subject)
+            _statusBanner.value = if (res.isSuccess) "Ticket updated to $status"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket"
+        }
+    }
+
+    fun addAiKnowledgeSource(
+        scripture: String,
+        tradition: String,
+        topic: String,
+        primarySummary: String,
+        traditionalCommentary: String,
+        keywordsCsv: String
+    ) {
+        if (isGuestMode || repository == null) return
+        val keywords = keywordsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        viewModelScope.launch {
+            val res = repository.addAiKnowledgeSource(
+                scripture = scripture,
+                tradition = tradition,
+                topic = topic,
+                primarySummary = primarySummary,
+                traditionalCommentary = traditionalCommentary,
+                keywords = keywords
+            )
+            _statusBanner.value = if (res.isSuccess) "Added \"$topic\" to live AI Knowledge RAG"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to add knowledge source"
+        }
+    }
+
+    fun deleteAiKnowledgeSource(source: AiKnowledgeSource) {
+        if (isGuestMode || repository == null) return
+        viewModelScope.launch {
+            val res = repository.deleteAiKnowledgeSource(source.id, source.topic)
+            if (res.isSuccess) _statusBanner.value = "Removed knowledge source"
+        }
+    }
+
+    fun publishAnnouncement(title: String, message: String, category: String) {
+        if (isGuestMode || repository == null) return
+        viewModelScope.launch {
+            val res = repository.publishAnnouncement(title, message, category)
+            _statusBanner.value = if (res.isSuccess) "Live festival alert published to all devotees"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to publish announcement"
+        }
+    }
+
+    fun deleteAnnouncement(announcement: AdminAnnouncement) {
+        if (isGuestMode || repository == null) return
+        viewModelScope.launch {
+            val res = repository.deleteAnnouncement(announcement.id, announcement.title)
+            if (res.isSuccess) _statusBanner.value = "Announcement removed"
+        }
+    }
+
+    fun deleteAllMyData(deleteAuthAccount: Boolean = false, onCompleted: () -> Unit = {}) {
         if (isGuestMode || repository == null) {
             _guestProfile.value = UserDevotionalProfile(
                 id = currentUserId,
@@ -682,14 +758,19 @@ class MuruganViewModel(
             _guestJournal.value = emptyList()
             _guestSavedAnswers.value = emptyList()
             _guestBookingRequests.value = emptyList()
+            _guestSupportTickets.value = emptyList()
             _statusBanner.value = "All local Guest Mode devotional data cleared"
             onCompleted()
             return
         }
         viewModelScope.launch {
-            val res = repository.deleteAllUserData(currentUserId)
+            val res = repository.deleteAllUserData(currentUserId, deleteAuthAccount)
             if (res.isSuccess) {
-                _statusBanner.value = "All your cloud devotional records have been permanently deleted"
+                _statusBanner.value = if (deleteAuthAccount) {
+                    "Your cloud devotional data and account deletion request completed."
+                } else {
+                    "All your cloud devotional records have been permanently deleted."
+                }
                 onCompleted()
             } else {
                 _statusBanner.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete cloud data"
@@ -728,11 +809,8 @@ class MuruganViewModel(
                 aiAssisted = aiAssisted
             )
             _statusBanner.value = if (res.isSuccess) {
-                if (aiAssisted) {
-                    "Saved AI draft \"$title\" to Approval Queue (human approval required before public release)"
-                } else {
-                    "Published \"$title\" to Murugan Bhakti"
-                }
+                if (aiAssisted) "Saved AI draft \"$title\" to Approval Queue (human approval required before public release)"
+                else "Published \"$title\" to Murugan Bhakti"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "Admin publish failed"
             }
@@ -743,11 +821,8 @@ class MuruganViewModel(
         if (isGuestMode || repository == null) return
         viewModelScope.launch {
             val res = repository.approveAdminContent(item.id, item.title, item.contentType)
-            _statusBanner.value = if (res.isSuccess) {
-                "Approved & published \"${item.title}\""
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Approval failed"
-            }
+            _statusBanner.value = if (res.isSuccess) "Approved & published \"${item.title}\""
+            else res.exceptionOrNull()?.localizedMessage ?: "Approval failed"
         }
     }
 
@@ -766,11 +841,8 @@ class MuruganViewModel(
                 title = item.title,
                 contentType = item.contentType
             )
-            _statusBanner.value = if (res.isSuccess) {
-                "Updated \"${item.title}\" to $nextStatus"
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Failed to update status"
-            }
+            _statusBanner.value = if (res.isSuccess) "Updated \"${item.title}\" to $nextStatus"
+            else res.exceptionOrNull()?.localizedMessage ?: "Failed to update status"
         }
     }
 
@@ -778,47 +850,23 @@ class MuruganViewModel(
         if (isGuestMode || repository == null) return
         viewModelScope.launch {
             val res = repository.deleteAdminContent(item.id, item.title, item.contentType)
-            if (res.isSuccess) {
-                _statusBanner.value = "Content removed from catalog"
-            }
+            if (res.isSuccess) _statusBanner.value = "Content removed from catalog"
         }
     }
 
     fun verifyStreamPortal(channel: LiveDarshanChannel) {
         _streamChecks.value = _streamChecks.value + (
-            channel.id to StreamCheckStatus(checking = true, message = "Verifying official temple portal...")
+            channel.id to StreamCheckStatus(checking = true, message = "Verifying official stream & temple portal...")
         )
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val req = Request.Builder()
-                        .url(channel.officialWebsiteUrl)
-                        .head()
-                        .build()
-                    httpClient.newCall(req).execute().use { response ->
-                        if (response.isSuccessful || response.code in 300..405) {
-                            StreamCheckStatus(
-                                checking = false,
-                                reachable = true,
-                                message = "Official temple portal reachable (HTTP ${response.code}) · Status: ${channel.status.badgeText}"
-                            )
-                        } else {
-                            StreamCheckStatus(
-                                checking = false,
-                                reachable = false,
-                                message = "Portal returned HTTP ${response.code} · Official schedule still available"
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    StreamCheckStatus(
-                        checking = false,
-                        reachable = false,
-                        message = "Network unreachable (${e.javaClass.simpleName}). Retry or explore offline temple guide."
-                    )
-                }
-            }
-            _streamChecks.value = _streamChecks.value + (channel.id to result)
+            val discovery = YouTubeLiveDiscoveryService.discoverChannelStatus(channel)
+            _streamChecks.value = _streamChecks.value + (
+                channel.id to StreamCheckStatus(
+                    checking = false,
+                    reachable = discovery.reachable,
+                    message = discovery.diagnosticMessage
+                )
+            )
         }
     }
 
@@ -830,24 +878,29 @@ class MuruganViewModel(
                     it.approvalStatus == "APPROVED"
             }
             .map { item ->
-                val safeUrl = item.mediaUrl.trim().takeIf {
+                val rawMedia = item.mediaUrl.trim()
+                val verifiedYtId = YouTubeLiveDiscoveryService.extractYouTubeVideoId(rawMedia)
+                val authorizedEmbed = verifiedYtId?.let { YouTubeLiveDiscoveryService.buildAuthorizedEmbedUrl(it) }
+                val safeWebsiteUrl = rawMedia.takeIf {
                     it.startsWith("https://") && !it.contains("/results?search_query=")
-                } ?: "https://hrce.tn.gov.in"
+                } ?: if (verifiedYtId != null) "https://www.youtube.com/watch?v=$verifiedYtId" else "https://hrce.tn.gov.in"
+
                 LiveDarshanChannel(
                     id = "admin_${item.id}",
                     templeName = item.title,
                     category = item.category.ifBlank { "Verified Murugan Temple" },
                     location = item.subtitle.ifBlank { "Admin Verified Channel" },
-                    description = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio." },
-                    officialWebsiteUrl = safeUrl,
-                    officialChannelUrl = safeUrl,
-                    embedUrl = safeUrl,
-                    recordedArchiveUrl = safeUrl,
+                    description = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio 4.0." },
+                    officialWebsiteUrl = safeWebsiteUrl,
+                    officialChannelUrl = safeWebsiteUrl,
+                    embedUrl = authorizedEmbed ?: safeWebsiteUrl,
+                    videoId = verifiedYtId,
+                    recordedArchiveUrl = safeWebsiteUrl,
                     status = when (item.status) {
                         "LIVE" -> StreamAvailabilityStatus.LIVE
                         "OFFLINE" -> StreamAvailabilityStatus.OFFLINE
                         "DRAFT" -> StreamAvailabilityStatus.SOURCE_UNAVAILABLE
-                        else -> StreamAvailabilityStatus.UPCOMING
+                        else -> if (verifiedYtId != null) StreamAvailabilityStatus.RECORDED else StreamAvailabilityStatus.UPCOMING
                     },
                     language = AppLanguage.fromRaw(item.language).displayName,
                     dailySchedule = "Admin Verified Official Broadcast",

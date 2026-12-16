@@ -25,9 +25,13 @@ enum class AppLanguage(
     }
 }
 
-enum class SubscriptionTier(val label: String) {
-    FREE("Free Devotee"),
-    SANDBOX_PREMIUM("Sandbox Premium");
+enum class SubscriptionTier(val label: String, val priceLabel: String) {
+    FREE("Free Devotee", "Free"),
+    MONTHLY("Devotee Plus Monthly", "₹149 / month"),
+    ANNUAL("Devotee Plus Annual", "₹1,199 / year"),
+    FAMILY("Family Sanctum Plan", "₹1,999 / year (up to 5 members)"),
+    LEARNING_PASS("Scripture Learning Pass", "₹499 / one-time"),
+    SANDBOX_PREMIUM("Sandbox Preview Tier", "Test Mode · No Charge");
 
     companion object {
         fun fromRaw(raw: String?): SubscriptionTier =
@@ -67,6 +71,7 @@ data class UserDevotionalProfile(
     val reducedMotionEnabled: Boolean = false,
     val visitedTemples: List<String> = emptyList(),
     val favoriteStreamIds: List<String> = emptyList(),
+    val subscribedAlertTempleIds: List<String> = emptyList(),
     val bookmarkedVerseIds: List<String> = emptyList(),
     val kavasamLastVerseIndex: Long = 0L,
     val watchedVideoIds: List<String> = emptyList(),
@@ -147,6 +152,60 @@ data class AdminAuditLog(
     val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AiKnowledgeSource(
+    @DocumentId val id: String = "",
+    val scripture: String = "",
+    val tradition: String = "",
+    val topic: String = "",
+    val primarySummary: String = "",
+    val traditionalCommentary: String = "",
+    val keywords: List<String> = emptyList(),
+    val verifiedBy: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportTicket(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userDisplayName: String = "Devotee",
+    val category: String = "General",
+    val subject: String = "",
+    val message: String = "",
+    val status: String = "OPEN",
+    val adminResponse: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAnnouncement(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val category: String = "Festival Alert",
+    val active: Boolean = true,
+    val publishedBy: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ServerSubscriptionEntitlement(
+    @DocumentId val id: String = "",
+    val planId: String = SubscriptionTier.FREE.name,
+    val status: String = "INACTIVE",
+    val provider: String = "UNCONFIGURED",
+    val verifiedServerSide: Boolean = false,
+    val updatedAt: Timestamp? = null
+)
+
 data class TempleAbode(
     val id: String,
     val orderNumber: Int,
@@ -187,6 +246,7 @@ data class LiveDarshanChannel(
     val officialChannelUrl: String,
     val embedUrl: String,
     val videoId: String? = null,
+    val channelId: String? = null,
     val recordedArchiveUrl: String? = null,
     val status: StreamAvailabilityStatus,
     val language: String,

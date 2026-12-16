@@ -38,7 +38,7 @@ class MuruganFirestoreRepository(
     }
 
     /**
-     * Server-verified RBAC resolution with ZERO hardcoded admin emails in client Kotlin.
+     * Pure server-verified RBAC resolution with ZERO hardcoded emails anywhere.
      * Checks: (1) Firebase ID token custom claim `admin == true`,
      * (2) `/admins/{uid}` allowlist document, and
      * (3) server-side `isAdmin()` enforcement on `admin_audit_logs`.
@@ -54,7 +54,6 @@ class MuruganFirestoreRepository(
             if (adminDoc.exists()) {
                 return true
             }
-            // Authoritative server-side rule check (passes only when Firestore isAdmin() is true)
             db.collection("admin_audit_logs").limit(1).get().await()
             true
         } catch (e: CancellationException) {
@@ -88,6 +87,7 @@ class MuruganFirestoreRepository(
                     "reducedMotionEnabled" to false,
                     "visitedTemples" to emptyList<String>(),
                     "favoriteStreamIds" to emptyList<String>(),
+                    "subscribedAlertTempleIds" to emptyList<String>(),
                     "bookmarkedVerseIds" to emptyList<String>(),
                     "kavasamLastVerseIndex" to 0L,
                     "watchedVideoIds" to emptyList<String>(),
@@ -116,20 +116,10 @@ class MuruganFirestoreRepository(
                             UserDevotionalProfile::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
-                    } else {
-                        null
-                    }
+                    } else null
                 }
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.GET, path)
-                    }
-                    throw error
+                    rethrowOrLog(error, userId, OperationType.GET, path)
                 }
         )
     }
@@ -152,6 +142,23 @@ class MuruganFirestoreRepository(
         }
     }
 
+    override fun observeEntitlements(userId: String): Flow<List<ServerSubscriptionEntitlement>> = flow {
+        val path = "users/$userId/entitlements"
+        emitAll(
+            db.collection("users").document(userId).collection("entitlements")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ServerSubscriptionEntitlement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    rethrowOrLog(error, userId, OperationType.LIST, path)
+                }
+        )
+    }
+
     override fun observeJournalEntries(userId: String): Flow<List<DevotionalJournalEntry>> = flow {
         val path = "users/$userId/journal"
         emitAll(
@@ -164,17 +171,7 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
     }
 
@@ -196,15 +193,16 @@ class MuruganFirestoreRepository(
             check(uid == userId) { "Refusing cross-user journal write." }
             val docRef = db.collection("users").document(userId).collection("journal").document()
             docPath = docRef.path
-            val payload = mapOf(
-                "userId" to userId,
-                "title" to cleanTitle,
-                "reflection" to cleanReflection,
-                "mantraTag" to cleanTag,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "title" to cleanTitle,
+                    "reflection" to cleanReflection,
+                    "mantraTag" to cleanTag,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -242,17 +240,7 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
     }
 
@@ -273,15 +261,16 @@ class MuruganFirestoreRepository(
             check(uid == userId) { "Refusing cross-user saved answer write." }
             val docRef = db.collection("users").document(userId).collection("saved_answers").document()
             docPath = docRef.path
-            val payload = mapOf(
-                "userId" to userId,
-                "question" to cleanQ,
-                "answer" to cleanA,
-                "language" to language.name,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "question" to cleanQ,
+                    "answer" to cleanA,
+                    "language" to language.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -319,17 +308,7 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
     }
 
@@ -356,21 +335,22 @@ class MuruganFirestoreRepository(
             check(uid == userId) { "Refusing cross-user booking draft write." }
             val docRef = db.collection("users").document(userId).collection("booking_requests").document()
             docPath = docRef.path
-            val payload = mapOf(
-                "userId" to userId,
-                "templeId" to templeId.trim().take(64),
-                "templeName" to cleanTemple,
-                "sevaName" to cleanSeva,
-                "devoteeName" to cleanDevotee,
-                "gotra" to gotra.trim().take(64),
-                "nakshatra" to nakshatra.trim().take(64),
-                "preferredDate" to preferredDate.trim().take(32),
-                "status" to "DRAFT_PENDING_PORTAL",
-                "officialPortalUrl" to officialPortalUrl.trim().take(400),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "templeId" to templeId.trim().take(64),
+                    "templeName" to cleanTemple,
+                    "sevaName" to cleanSeva,
+                    "devoteeName" to cleanDevotee,
+                    "gotra" to gotra.trim().take(64),
+                    "nakshatra" to nakshatra.trim().take(64),
+                    "preferredDate" to preferredDate.trim().take(32),
+                    "status" to "DRAFT_PENDING_PORTAL",
+                    "officialPortalUrl" to officialPortalUrl.trim().take(400),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -396,7 +376,6 @@ class MuruganFirestoreRepository(
         }
     }
 
-    // Aligned strictly with `allow list: if isSignedIn() && ((resource.data.visibility == 'PUBLIC' && resource.data.approvalStatus == 'APPROVED') || isAdmin())`
     override fun observePublicPublishedContent(userId: String): Flow<List<AdminPublishedContent>> = flow {
         val path = "published_content"
         emitAll(
@@ -410,17 +389,7 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
     }
 
@@ -439,17 +408,7 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
     }
 
@@ -462,7 +421,7 @@ class MuruganFirestoreRepository(
         emitAll(
             db.collection(path)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(40)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -470,18 +429,253 @@ class MuruganFirestoreRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
         )
+    }
+
+    override fun observeAiKnowledgeSources(userId: String): Flow<List<AiKnowledgeSource>> = flow {
+        val path = "ai_knowledge_sources"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AiKnowledgeSource::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override suspend fun addAiKnowledgeSource(
+        scripture: String,
+        tradition: String,
+        topic: String,
+        primarySummary: String,
+        traditionalCommentary: String,
+        keywords: List<String>
+    ): Result<Unit> {
+        val cleanScripture = scripture.trim().take(160)
+        val cleanTradition = tradition.trim().ifBlank { "Kaumaram & Agamic Tradition" }.take(100)
+        val cleanTopic = topic.trim().take(160)
+        val cleanSummary = primarySummary.trim().take(1500)
+        val cleanCommentary = traditionalCommentary.trim().take(1500)
+        val cleanKeywords = keywords.map { it.trim().lowercase() }.filter { it.length >= 2 }.distinct().take(20)
+
+        if (cleanScripture.isEmpty() || cleanTopic.isEmpty() || cleanSummary.length < 10) {
+            return Result.failure(IllegalArgumentException("Scripture name, topic, and summary (10+ chars) are required."))
+        }
+        var docPath = "ai_knowledge_sources"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("ai_knowledge_sources").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "scripture" to cleanScripture,
+                    "tradition" to cleanTradition,
+                    "topic" to cleanTopic,
+                    "primarySummary" to cleanSummary,
+                    "traditionalCommentary" to cleanCommentary,
+                    "keywords" to cleanKeywords,
+                    "verifiedBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("ADD_RAG_SOURCE", "KNOWLEDGE", cleanTopic)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteAiKnowledgeSource(sourceId: String, topic: String): Result<Unit> {
+        val docPath = "ai_knowledge_sources/$sourceId"
+        return try {
+            requireUserId()
+            require(sourceId.isNotBlank())
+            db.collection("ai_knowledge_sources").document(sourceId).delete().await()
+            writeAuditLog("DELETE_RAG_SOURCE", "KNOWLEDGE", topic.ifBlank { sourceId })
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override fun observeUserSupportTickets(userId: String): Flow<List<SupportTicket>> = flow {
+        val path = "support_tickets"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SupportTicket::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override fun observeAllSupportTickets(userId: String): Flow<List<SupportTicket>> = flow {
+        if (!resolveIsAdmin()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "support_tickets"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SupportTicket::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override suspend fun submitSupportTicket(
+        userId: String,
+        userDisplayName: String,
+        category: String,
+        subject: String,
+        message: String
+    ): Result<Unit> {
+        val cleanSubject = subject.trim().take(120)
+        val cleanMessage = message.trim().take(2000)
+        if (cleanSubject.isEmpty() || cleanMessage.length < 5) {
+            return Result.failure(IllegalArgumentException("Subject and message (5+ chars) are required."))
+        }
+        var docPath = "support_tickets"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Refusing cross-user support ticket submission." }
+            val docRef = db.collection("support_tickets").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "userDisplayName" to userDisplayName.trim().ifBlank { "Devotee" }.take(80),
+                    "category" to category.trim().ifBlank { "General" }.take(40),
+                    "subject" to cleanSubject,
+                    "message" to cleanMessage,
+                    "status" to "OPEN",
+                    "adminResponse" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun resolveSupportTicket(
+        ticketId: String,
+        status: String,
+        adminResponse: String,
+        subject: String
+    ): Result<Unit> {
+        val docPath = "support_tickets/$ticketId"
+        return try {
+            requireUserId()
+            val safeStatus = if (status in listOf("OPEN", "IN_PROGRESS", "RESOLVED")) status else "RESOLVED"
+            db.collection("support_tickets").document(ticketId).update(
+                mapOf(
+                    "status" to safeStatus,
+                    "adminResponse" to adminResponse.trim().take(1500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("TICKET_$safeStatus", "SUPPORT", subject.ifBlank { ticketId })
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override fun observeAdminAnnouncements(userId: String): Flow<List<AdminAnnouncement>> = flow {
+        val path = "admin_announcements"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AdminAnnouncement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).filter { it.active }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override suspend fun publishAnnouncement(
+        title: String,
+        message: String,
+        category: String
+    ): Result<Unit> {
+        val cleanTitle = title.trim().take(120)
+        val cleanMessage = message.trim().take(600)
+        if (cleanTitle.isEmpty() || cleanMessage.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Announcement title and message are required."))
+        }
+        var docPath = "admin_announcements"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("admin_announcements").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "title" to cleanTitle,
+                    "message" to cleanMessage,
+                    "category" to category.trim().ifBlank { "Festival Alert" }.take(40),
+                    "active" to true,
+                    "publishedBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("PUBLISH_ALERT", "ANNOUNCEMENT", cleanTitle)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteAnnouncement(announcementId: String, title: String): Result<Unit> {
+        val docPath = "admin_announcements/$announcementId"
+        return try {
+            requireUserId()
+            db.collection("admin_announcements").document(announcementId).delete().await()
+            writeAuditLog("DELETE_ALERT", "ANNOUNCEMENT", title.ifBlank { announcementId })
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
     }
 
     private suspend fun writeAuditLog(action: String, targetType: String, targetTitle: String) {
@@ -497,7 +691,7 @@ class MuruganFirestoreRepository(
                 )
             ).await()
         } catch (_: Exception) {
-            // Best-effort audit record; never blocks UI recovery
+            // Best-effort audit record
         }
     }
 
@@ -520,7 +714,6 @@ class MuruganFirestoreRepository(
         val cleanCategory = category.trim().ifBlank { contentType.label }.take(60)
         val cleanUrl = mediaUrl.trim().take(500)
 
-        // Human approval gate: AI-assisted items must start as PENDING_REVIEW + ADMIN_ONLY
         val safeApproval = if (aiAssisted) {
             "PENDING_REVIEW"
         } else if (approvalStatus in listOf("PENDING_REVIEW", "APPROVED", "REJECTED")) {
@@ -552,23 +745,24 @@ class MuruganFirestoreRepository(
             val uid = requireUserId()
             val docRef = db.collection("published_content").document()
             docPath = docRef.path
-            val payload = mapOf(
-                "contentType" to contentType.name,
-                "title" to cleanTitle,
-                "subtitle" to cleanSubtitle,
-                "description" to cleanDescription,
-                "category" to cleanCategory,
-                "language" to language.name,
-                "mediaUrl" to cleanUrl,
-                "status" to safeStatus,
-                "visibility" to visibility,
-                "approvalStatus" to safeApproval,
-                "aiAssisted" to aiAssisted,
-                "publishedBy" to uid,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
+            docRef.set(
+                mapOf(
+                    "contentType" to contentType.name,
+                    "title" to cleanTitle,
+                    "subtitle" to cleanSubtitle,
+                    "description" to cleanDescription,
+                    "category" to cleanCategory,
+                    "language" to language.name,
+                    "mediaUrl" to cleanUrl,
+                    "status" to safeStatus,
+                    "visibility" to visibility,
+                    "approvalStatus" to safeApproval,
+                    "aiAssisted" to aiAssisted,
+                    "publishedBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             writeAuditLog(
                 action = if (aiAssisted) "CREATE_AI_DRAFT" else "CREATE_CONTENT",
                 targetType = contentType.name,
@@ -649,7 +843,7 @@ class MuruganFirestoreRepository(
         }
     }
 
-    override suspend fun deleteAllUserData(userId: String): Result<Unit> {
+    override suspend fun deleteAllUserData(userId: String, deleteAuthAccount: Boolean): Result<Unit> {
         val docPath = "users/$userId"
         return try {
             val uid = requireUserId()
@@ -659,7 +853,13 @@ class MuruganFirestoreRepository(
                 val snap = userDoc.collection(sub).get().await()
                 snap.documents.forEach { it.reference.delete().await() }
             }
+            val ticketSnap = db.collection("support_tickets").whereEqualTo("userId", userId).get().await()
+            ticketSnap.documents.forEach { it.reference.delete().await() }
             userDoc.delete().await()
+
+            if (deleteAuthAccount) {
+                runCatching { auth.currentUser?.delete()?.await() }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -667,5 +867,17 @@ class MuruganFirestoreRepository(
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    private fun rethrowOrLog(error: Throwable, userId: String, op: OperationType, path: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val toLog = firestoreError ?: (error as? Exception)
+        if (toLog != null && auth.currentUser?.uid == userId) {
+            handleFirestoreError(toLog, op, path)
+        }
+        throw error
     }
 }

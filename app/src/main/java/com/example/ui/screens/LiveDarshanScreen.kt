@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
@@ -68,6 +70,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.LiveDarshanChannel
 import com.example.data.StreamAvailabilityStatus
+import com.example.data.YouTubeLiveDiscoveryService
+import com.example.ui.components.SacredPulseBeacon
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CarvedGranite
@@ -85,20 +89,33 @@ fun LiveDarshanScreen(
     favoriteStreamIds: List<String>,
     streamChecks: Map<String, StreamCheckStatus>,
     onToggleFavorite: (String) -> Unit,
-    onVerifyPortal: (LiveDarshanChannel) -> Unit
+    onVerifyPortal: (LiveDarshanChannel) -> Unit,
+    alertTempleIds: List<String> = emptyList(),
+    onToggleTempleAlert: (String) -> Unit = {},
+    reducedMotion: Boolean = false
 ) {
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf("All") }
     var embeddedChannel by remember { mutableStateOf<LiveDarshanChannel?>(null) }
 
     val categories = remember(channels) {
-        listOf("All", "Favourites") + channels.map { it.category }.distinct()
+        listOf("All", "Favourites", "Live / Archive", "Arupadai Veedu") +
+            channels.map { it.category }.distinct().filterNot { it == "Arupadai Veedu" }
     }
 
     val filteredChannels = remember(channels, selectedCategory, favoriteStreamIds) {
         when (selectedCategory) {
             "All" -> channels
             "Favourites" -> channels.filter { it.id in favoriteStreamIds }
+            "Live / Archive" -> channels.filter {
+                it.status == StreamAvailabilityStatus.LIVE ||
+                    it.status == StreamAvailabilityStatus.RECORDED ||
+                    YouTubeLiveDiscoveryService.extractYouTubeVideoId(it.videoId) != null
+            }
+            "Arupadai Veedu" -> channels.filter {
+                it.category.contains("Arupadai", ignoreCase = true) ||
+                    it.id in setOf("palani_live", "tiruchendur_live", "thiruparankundram_live", "swamimalai_live", "thiruthani_live", "pazhamudircholai_live")
+            }
             else -> channels.filter { it.category == selectedCategory }
         }
     }
@@ -172,6 +189,12 @@ fun LiveDarshanScreen(
                 }
             }
 
+            val resolvedEmbedUrl = remember(active) {
+                val ytId = YouTubeLiveDiscoveryService.extractYouTubeVideoId(active.videoId)
+                    ?: YouTubeLiveDiscoveryService.extractYouTubeVideoId(active.embedUrl)
+                ytId?.let { YouTubeLiveDiscoveryService.buildAuthorizedEmbedUrl(it) } ?: active.embedUrl
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     factory = { ctx ->
@@ -191,7 +214,7 @@ fun LiveDarshanScreen(
                                     }
                                 }
                             }
-                            loadUrl(active.embedUrl)
+                            loadUrl(resolvedEmbedUrl)
                             webViewRef = this
                         }
                     },
@@ -277,7 +300,7 @@ fun LiveDarshanScreen(
         item {
             Column {
                 Text(
-                    text = "LIVE DARSHAN 3.0 · 12 MURUGAN SHRINES",
+                    text = "LIVE DARSHAN 4.0 · 12 MURUGAN SHRINES",
                     style = MaterialTheme.typography.labelMedium,
                     color = AntiqueGold
                 )
@@ -296,7 +319,7 @@ fun LiveDarshanScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.3f), MaterialTheme.shapes.medium)
                 ) {
                     Text(
-                        text = "Authenticity Policy: Zero generic search redirects. Every temple links directly to its official HR&CE or Temple Trust portal with honest status badges (LIVE, UPCOMING, OFFLINE, RECORDED ARCHIVE, or SOURCE UNAVAILABLE).",
+                        text = "Authenticity Policy 4.0: Zero search redirects or fabricated LIVE badges. Admin-verified YouTube streams play via privacy-enhanced embeds; all other shrines open their official HR&CE or Temple Trust portal with real-time reachability checks.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
@@ -362,12 +385,16 @@ fun LiveDarshanScreen(
         } else {
             items(filteredChannels, key = { it.id }) { channel ->
                 val isFav = channel.id in favoriteStreamIds
+                val isAlertOn = channel.id in alertTempleIds
                 val checkState = streamChecks[channel.id]
                 LiveDarshanCard(
                     channel = channel,
                     isFavorite = isFav,
+                    isAlertSubscribed = isAlertOn,
+                    reducedMotion = reducedMotion,
                     checkStatus = checkState,
                     onToggleFavorite = { onToggleFavorite(channel.id) },
+                    onToggleAlert = { onToggleTempleAlert(channel.id) },
                     onVerify = { onVerifyPortal(channel) },
                     onOpenInApp = { embeddedChannel = channel },
                     onOpenExternal = {
@@ -387,12 +414,20 @@ fun LiveDarshanScreen(
 private fun LiveDarshanCard(
     channel: LiveDarshanChannel,
     isFavorite: Boolean,
+    isAlertSubscribed: Boolean,
+    reducedMotion: Boolean,
     checkStatus: StreamCheckStatus?,
     onToggleFavorite: () -> Unit,
+    onToggleAlert: () -> Unit,
     onVerify: () -> Unit,
     onOpenInApp: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
+    val hasAuthorizedYouTubeEmbed = remember(channel) {
+        YouTubeLiveDiscoveryService.extractYouTubeVideoId(channel.videoId) != null ||
+            YouTubeLiveDiscoveryService.extractYouTubeVideoId(channel.embedUrl) != null
+    }
+
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MidnightElevated,
@@ -429,37 +464,61 @@ private fun LiveDarshanCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.LiveTv,
-                            contentDescription = null,
-                            tint = badgeFg,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        if (channel.status == StreamAvailabilityStatus.LIVE) {
+                            SacredPulseBeacon(color = Color.White, reducedMotion = reducedMotion)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.LiveTv,
+                                contentDescription = null,
+                                tint = badgeFg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = channel.status.badgeText,
+                            text = if (hasAuthorizedYouTubeEmbed) "${channel.status.badgeText} · YT EMBED" else channel.status.badgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeFg
                         )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MidnightNavy.copy(alpha = 0.78f),
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("fav_stream_${channel.id}")
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MidnightNavy.copy(alpha = 0.78f)
                     ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (isFavorite) "Remove from Favourites" else "Add to Favourites",
-                            tint = if (isFavorite) Color(0xFFFF6B6B) else AntiqueGold
-                        )
+                        IconButton(
+                            onClick = onToggleAlert,
+                            modifier = Modifier.testTag("alert_stream_${channel.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isAlertSubscribed) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                contentDescription = if (isAlertSubscribed) "Disable Temple Puja Alerts" else "Enable Temple Puja Alerts",
+                                tint = if (isAlertSubscribed) BrightGold else AntiqueGold.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MidnightNavy.copy(alpha = 0.78f)
+                    ) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier.testTag("fav_stream_${channel.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (isFavorite) "Remove from Favourites" else "Add to Favourites",
+                                tint = if (isFavorite) Color(0xFFFF6B6B) else AntiqueGold
+                            )
+                        }
                     }
                 }
             }

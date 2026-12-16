@@ -1,0 +1,23 @@
+# Murugan Bhakti 4.0 — Architecture & Implementation Blueprint
+
+## 1. 3D Engine Technology Decision
+- **Selected Engine**: Hybrid **Cook-Torrance GGX PBR WebGL Engine (`temple3d.html`)** with **on-device 512×512 procedural PBR texture atlas generation** (albedo, tangent-space normal, roughness/AO), **sculpted lathe/surface-of-revolution & beveled meshes**, **volumetric light shafts**, **layered soft incense smoke**, **analytic soft floor shadows**, **3 switchable sacred temple environments** (Dravidian Mandapam, Palani Hilltop, Tiruchendur Seashore), **4 GPU tiers (`HIGH`, `MEDIUM`, `LOW`, `2D Fallback`)**, and **lazy initialization** (only created when entering the Virtual Temple screen, preserving fast cold startup).
+- **Rationale vs. Native Filament / External CDN Three.js**: Native Android Filament requires offline-compiled `.filamat` shaders (`matc`) and external `.glb`/`.ktx` IBL binaries not bundled in this build container; CDN-hosted Three.js/glTF assets fail offline. Our self-contained WebGL PBR + procedural high-res texture atlas + sculpted lathe geometry engine guarantees 100% offline reliability, zero external asset failures, authentic South Indian architectural profiles, and smooth performance across mid-range Android GPUs while exposing a clean hook for future licensed glTF 2.0 scene upgrades.
+
+## 2. Core Version 4.0 Upgrades by Layer
+1. **3D World & Spatial Audio**:
+   - `app/src/main/assets/temple3d.html`: Sculpted lathe pillars, 7-tier barrel-vault Rajagopuram with 7 revolved golden Kalasams, revolved bronze bell + swinging clapper, multi-tier brass kuthuvilakku oil lamps with flickering teardrop flames, curved beveled Sakthi Vel + Shanmukha 6-flame Prabhavali arch, sculpted Mayil (Peacock), animated carved sanctum doors, wind-swaying multi-frond coconut palms, animated Theppakulam/Seashore water with Fresnel reflections, volumetric light beams, soft incense smoke plumes, circling birds, and walk-pad locomotion.
+   - `app/src/main/java/com/example/audio/SacredAudioEngine.kt`: Stereo PCM spatial panning & distance attenuation for temple bells and ambient tanpura resonance.
+   - `app/src/main/java/com/example/ui/screens/VirtualTempleScreen.kt`: Environment switcher (Classic / Palani Hilltop / Tiruchendur Seashore), Walk D-pad, Sanctum Doors toggle, Deity mode, `HIGH`/`MEDIUM`/`LOW`/`2D` modes, and artistic representation disclosure.
+2. **App-Wide Premium Motion**:
+   - `SacredMotion.kt` & `HomeScreen.kt`: Scroll-linked hero parallax, cinematic multi-artwork hero crossfade (pausing cleanly under Reduced Motion), spring-press cards, and animated mini-player bar.
+3. **Live Darshan 4.0**:
+   - `YouTubeLiveDiscoveryService.kt`: Real YouTube Data API v3 live/upcoming discovery client (reads optional `BuildConfig.YOUTUBE_API_KEY` or server discovery endpoint; gracefully falls back when unconfigured), strict YouTube video ID sanitizer, authorized `youtube-nocookie.com/embed/{id}` URL builder, and zero search-query redirects.
+   - `LiveDarshanScreen.kt`: Status filter chips (`All`, `Favourites`, `Arupadai Veedu`, `Live / Recorded`), per-temple festival alert toggles, full-screen playback with error recovery.
+4. **Gemini AI 4.0 & Advanced AI Content Studio**:
+   - `HinduKnowledgeCorpus.kt`: Expanded to 16 verified passages (Bhagavad Gita, Skanda Purana, Shiva Purana, Bhagavata Purana, Ramayana, Mahabharata, Tirumurugatruppadai, Kavasam, Thiruppugazh, Bhujangam, Temple Histories) + runtime merging of Admin Firestore `ai_knowledge_sources`.
+   - `HinduAiAssistantViewModel.kt`: Configurable `AiModelConfig` registry (`gemini-4-hydrogen` / `gemini-3.8-flash` / `gemini-3.5-flash-lite`), client rate limiter & session token/call telemetry (`AiUsageTracker`), and `generateStudioPackage(...)` using structured JSON `Schema.obj(...)` for full devotional video scripts, storyboards, subtitles, quizzes, and narration drafts.
+5. **Security, Monetization & Admin 4.0**:
+   - `firestore.rules` & `firebase-blueprint.json`: Removed hardcoded email fallback from `isAdmin()` (pure `request.auth.token.admin == true` or `/admins/{uid}`); added read-only server-managed `/users/{uid}/entitlements/{id}`, `/ai_knowledge_sources/{id}`, `/support_tickets/{id}`, and `/admin_announcements/{id}`.
+   - `RepositoryContracts.kt`: Production `BillingPlan` catalog (`FREE`, `MONTHLY`, `ANNUAL`, `FAMILY`, `LEARNING_PASS`), `restorePurchases()`, `cancelSubscription()`, transparent sandbox vs. Play Billing receipt status, and payment-failure simulation/recovery.
+   - `ProfileAndAdminScreen.kt`: 4-tab Admin Dashboard 4.0 + user Help & Support Ticket submission + full cloud & Firebase Auth account deletion flow.

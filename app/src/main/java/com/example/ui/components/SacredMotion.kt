@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,14 +15,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -31,12 +38,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.PeacockLight
 import com.example.ui.theme.SaffronFlame
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -112,6 +123,106 @@ fun SacredHeroEmbers(
                 center = Offset(cx, cy)
             )
         }
+    }
+}
+
+/**
+ * Scroll-linked parallax hero crossfade across curated South Indian Murugan temple imagery.
+ * Cycles gracefully every 6 seconds unless reduced motion is enabled.
+ */
+@Composable
+fun SacredHeroCrossfade(
+    drawableIds: List<Int>,
+    contentDescription: String,
+    parallaxOffsetPx: Float,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (drawableIds.isEmpty()) return
+    var activeIndex by remember(drawableIds) { mutableIntStateOf(0) }
+
+    LaunchedEffect(drawableIds, reducedMotion) {
+        if (reducedMotion || drawableIds.size <= 1) {
+            activeIndex = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(6200L)
+            activeIndex = (activeIndex + 1) % drawableIds.size
+        }
+    }
+
+    val motionModifier = if (reducedMotion) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = parallaxOffsetPx * 0.35f
+                scaleX = 1.08f
+                scaleY = 1.08f
+            }
+    }
+
+    Box(modifier = modifier) {
+        if (reducedMotion) {
+            Image(
+                painter = painterResource(id = drawableIds.first()),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = motionModifier
+            )
+        } else {
+            Crossfade(
+                targetState = drawableIds[activeIndex],
+                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                label = "heroCrossfade"
+            ) { resId ->
+                Image(
+                    painter = painterResource(id = resId),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = motionModifier
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Breathing aura beacon for LIVE temple streams and active festival announcements.
+ */
+@Composable
+fun SacredPulseBeacon(
+    color: Color,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (reducedMotion) {
+        Canvas(modifier = modifier.size(12.dp)) {
+            drawCircle(color = color, radius = size.minDimension * 0.36f)
+        }
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "pulseBeacon")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseVal"
+    )
+    Canvas(modifier = modifier.size(12.dp)) {
+        drawCircle(
+            color = color.copy(alpha = (1f - pulse) * 0.55f),
+            radius = size.minDimension * (0.32f + pulse * 0.22f)
+        )
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.28f
+        )
     }
 }
 
