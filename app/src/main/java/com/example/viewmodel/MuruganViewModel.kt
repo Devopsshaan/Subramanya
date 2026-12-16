@@ -125,6 +125,36 @@ class MuruganViewModel(
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
         }
 
+    val liveChannelStatuses: StateFlow<List<com.example.data.LiveChannelStatusRecord>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<com.example.data.LiveChannelStatusRecord>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeLiveChannelStatuses(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
+    val aiDailyUsageState: StateFlow<List<com.example.data.AiDailyUsageRecord>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<com.example.data.AiDailyUsageRecord>()).stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList()
+            )
+        } else {
+            repository.observeAiDailyUsage(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+
     val journalState: StateFlow<DataUiState<List<DevotionalJournalEntry>>> =
         if (isGuestMode || repository == null) {
             _guestJournal
@@ -404,9 +434,11 @@ class MuruganViewModel(
     }
 
     fun toggleTempleVisited(templeId: String) {
+        val cleanId = templeId.trim().take(64)
+        if (cleanId.isEmpty()) return
         val current = currentProfileOrDefault()
-        val updated = if (templeId in current.visitedTemples) current.visitedTemples - templeId
-        else (current.visitedTemples + templeId).distinct().take(20)
+        val updated = if (cleanId in current.visitedTemples) current.visitedTemples - cleanId
+        else (current.visitedTemples + cleanId).distinct().take(15)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(visitedTemples = updated) }
             return
@@ -417,9 +449,11 @@ class MuruganViewModel(
     }
 
     fun toggleFavoriteStream(streamId: String) {
+        val cleanId = streamId.trim().take(64)
+        if (cleanId.isEmpty()) return
         val current = currentProfileOrDefault()
-        val updated = if (streamId in current.favoriteStreamIds) current.favoriteStreamIds - streamId
-        else (current.favoriteStreamIds + streamId).distinct().take(30)
+        val updated = if (cleanId in current.favoriteStreamIds) current.favoriteStreamIds - cleanId
+        else (current.favoriteStreamIds + cleanId).distinct().take(20)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(favoriteStreamIds = updated) }
             return
@@ -430,10 +464,12 @@ class MuruganViewModel(
     }
 
     fun toggleTempleAlert(templeId: String) {
+        val cleanId = templeId.trim().take(64)
+        if (cleanId.isEmpty()) return
         val current = currentProfileOrDefault()
-        val enabled = templeId !in current.subscribedAlertTempleIds
-        val updated = if (!enabled) current.subscribedAlertTempleIds - templeId
-        else (current.subscribedAlertTempleIds + templeId).distinct().take(30)
+        val enabled = cleanId !in current.subscribedAlertTempleIds
+        val updated = if (!enabled) current.subscribedAlertTempleIds - cleanId
+        else (current.subscribedAlertTempleIds + cleanId).distinct().take(20)
         _statusBanner.value = if (enabled) "Puja & festival alert enabled for this temple" else "Temple alert muted"
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(subscribedAlertTempleIds = updated) }
@@ -445,9 +481,11 @@ class MuruganViewModel(
     }
 
     fun toggleVerseBookmark(verseId: String) {
+        val cleanId = verseId.trim().take(64)
+        if (cleanId.isEmpty()) return
         val current = currentProfileOrDefault()
-        val updated = if (verseId in current.bookmarkedVerseIds) current.bookmarkedVerseIds - verseId
-        else (current.bookmarkedVerseIds + verseId).distinct().take(50)
+        val updated = if (cleanId in current.bookmarkedVerseIds) current.bookmarkedVerseIds - cleanId
+        else (current.bookmarkedVerseIds + cleanId).distinct().take(25)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(bookmarkedVerseIds = updated) }
             return
@@ -469,9 +507,11 @@ class MuruganViewModel(
     }
 
     fun markVideoWatched(videoId: String) {
+        val cleanId = videoId.trim().take(64)
+        if (cleanId.isEmpty()) return
         val current = currentProfileOrDefault()
-        if (videoId in current.watchedVideoIds) return
-        val updated = (current.watchedVideoIds + videoId).distinct().take(50)
+        if (cleanId in current.watchedVideoIds) return
+        val updated = (current.watchedVideoIds + cleanId).distinct().take(25)
         if (isGuestMode || repository == null) {
             _guestProfile.update { it.copy(watchedVideoIds = updated) }
             return
@@ -854,6 +894,51 @@ class MuruganViewModel(
         }
     }
 
+    fun recordCloudAiUsage(modelId: String, tokensDelta: Long, costMicrosUsdDelta: Long) {
+        if (isGuestMode || repository == null) return
+        val dayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        viewModelScope.launch {
+            repository.recordAiDailyUsage(
+                userId = currentUserId,
+                dayKey = dayKey,
+                modelId = modelId,
+                tokensDelta = tokensDelta,
+                costMicrosUsdDelta = costMicrosUsdDelta
+            )
+        }
+    }
+
+    fun verifyAndUpsertLiveStream(
+        channelId: String,
+        templeName: String,
+        youtubeChannelId: String,
+        verifiedVideoIdOrUrl: String,
+        status: StreamAvailabilityStatus,
+        scheduledStartNote: String,
+        officialPortalUrl: String
+    ) {
+        if (isGuestMode || repository == null) {
+            _statusBanner.value = "Sign in as an authorized admin to update live stream verification"
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.upsertLiveChannelStatus(
+                channelId = channelId,
+                templeName = templeName,
+                youtubeChannelId = youtubeChannelId,
+                verifiedVideoId = verifiedVideoIdOrUrl,
+                status = status,
+                scheduledStartNote = scheduledStartNote,
+                officialPortalUrl = officialPortalUrl
+            )
+            _statusBanner.value = if (res.isSuccess) {
+                "Verified live status updated for \"$templeName\" (${status.badgeText})"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to update live channel verification"
+            }
+        }
+    }
+
     fun verifyStreamPortal(channel: LiveDarshanChannel) {
         _streamChecks.value = _streamChecks.value + (
             channel.id to StreamCheckStatus(checking = true, message = "Verifying official stream & temple portal...")
@@ -870,7 +955,11 @@ class MuruganViewModel(
         }
     }
 
-    fun mergedLiveChannels(published: List<AdminPublishedContent>): List<LiveDarshanChannel> {
+    fun mergedLiveChannels(
+        published: List<AdminPublishedContent>,
+        serverStatuses: List<com.example.data.LiveChannelStatusRecord> = emptyList()
+    ): List<LiveDarshanChannel> {
+        val statusById = serverStatuses.associateBy { it.id }
         val adminChannels = published
             .filter {
                 it.contentType == AdminContentType.LIVE_STREAM.name &&
@@ -885,23 +974,25 @@ class MuruganViewModel(
                     it.startsWith("https://") && !it.contains("/results?search_query=")
                 } ?: if (verifiedYtId != null) "https://www.youtube.com/watch?v=$verifiedYtId" else "https://hrce.tn.gov.in"
 
+                val resolvedStatus = when (item.status) {
+                    "LIVE" -> if (verifiedYtId != null) StreamAvailabilityStatus.LIVE else StreamAvailabilityStatus.SOURCE_UNAVAILABLE
+                    "OFFLINE" -> StreamAvailabilityStatus.OFFLINE
+                    "DRAFT" -> StreamAvailabilityStatus.SOURCE_UNAVAILABLE
+                    else -> if (verifiedYtId != null) StreamAvailabilityStatus.RECORDED else StreamAvailabilityStatus.UPCOMING
+                }
+
                 LiveDarshanChannel(
                     id = "admin_${item.id}",
                     templeName = item.title,
                     category = item.category.ifBlank { "Verified Murugan Temple" },
                     location = item.subtitle.ifBlank { "Admin Verified Channel" },
-                    description = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio 4.0." },
+                    description = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio 4.1." },
                     officialWebsiteUrl = safeWebsiteUrl,
                     officialChannelUrl = safeWebsiteUrl,
                     embedUrl = authorizedEmbed ?: safeWebsiteUrl,
                     videoId = verifiedYtId,
                     recordedArchiveUrl = safeWebsiteUrl,
-                    status = when (item.status) {
-                        "LIVE" -> StreamAvailabilityStatus.LIVE
-                        "OFFLINE" -> StreamAvailabilityStatus.OFFLINE
-                        "DRAFT" -> StreamAvailabilityStatus.SOURCE_UNAVAILABLE
-                        else -> if (verifiedYtId != null) StreamAvailabilityStatus.RECORDED else StreamAvailabilityStatus.UPCOMING
-                    },
+                    status = resolvedStatus,
                     language = AppLanguage.fromRaw(item.language).displayName,
                     dailySchedule = "Admin Verified Official Broadcast",
                     hasRecordings = true,
@@ -909,7 +1000,30 @@ class MuruganViewModel(
                     adminManaged = true
                 )
             }
-        return adminChannels + MuruganCatalog.liveDarshanChannels
+
+        val catalogWithServerStatus = MuruganCatalog.liveDarshanChannels.map { ch ->
+            val override = statusById[ch.id] ?: ch.channelId?.let { statusById[it] }
+            if (override == null) {
+                ch
+            } else {
+                val vid = YouTubeLiveDiscoveryService.extractYouTubeVideoId(override.verifiedVideoId)
+                val embed = vid?.let { YouTubeLiveDiscoveryService.buildAuthorizedEmbedUrl(it) }
+                val parsed = StreamAvailabilityStatus.entries.firstOrNull { it.name == override.status } ?: ch.status
+                val honest = if (parsed == StreamAvailabilityStatus.LIVE && vid == null) {
+                    StreamAvailabilityStatus.SOURCE_UNAVAILABLE
+                } else {
+                    parsed
+                }
+                ch.copy(
+                    channelId = override.youtubeChannelId.ifBlank { ch.channelId },
+                    videoId = vid ?: ch.videoId,
+                    embedUrl = embed ?: ch.embedUrl,
+                    status = honest,
+                    dailySchedule = override.scheduledStartNote.ifBlank { ch.dailySchedule }
+                )
+            }
+        }
+        return adminChannels + catalogWithServerStatus
     }
 
     fun recommendedCinema(profile: UserDevotionalProfile): List<CinemaItem> {

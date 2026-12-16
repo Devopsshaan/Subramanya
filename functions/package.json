@@ -1,0 +1,14 @@
+{
+  "name": "murugan-bhakti-backend",
+  "version": "4.1.0",
+  "description": "Murugan Bhakti 4.1 secure backend Cloud Functions (YouTube Live discovery, Google Play Billing receipt verification, AI usage monitoring)",
+  "main": "index.js",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.1.0",
+    "googleapis": "^144.0.0"
+  }
+}

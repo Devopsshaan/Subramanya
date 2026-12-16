@@ -431,3 +431,283 @@ test("9. Admin audit logs are admin-only and strictly immutable after creation",
   await assertFails(aliceDb.collection("admin_audit_logs").get());
   await assertFails(aliceDb.collection("admin_audit_logs").doc("log_2").set(validAuditLogPayload(ALICE_UID, ts)));
 });
+
+test("10. Exhaustive element-by-element list validation rejects non-string, empty, or oversized items at ANY index", async () => {
+  const ts = new Date(Date.now() - 4000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, ts)));
+
+  // Valid multi-element list succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: ["palani", "tiruchendur", "swamimalai", "thiruthani"],
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Smuggling a number at index 1 MUST FAIL (previously bypassed v4.0 [0]-only check!)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: ["palani", 12345],
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Smuggling both "12345" (string) and 12345 (int) or boolean MUST ALSO FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: ["12345", 12345],
+      updatedAt: new Date(Date.now() - 1480),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: ["palani", true],
+      updatedAt: new Date(Date.now() - 1460),
+    })
+  );
+
+  // Smuggling a map object at index 3 MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      favoriteStreamIds: ["stream_palani", "stream_tiruchendur", "stream_swamimalai", { bad: true }],
+      updatedAt: new Date(Date.now() - 1400),
+    })
+  );
+
+  // Smuggling an empty string at index 2 MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bookmarkedVerseIds: ["ksk_1", "ksk_2", ""],
+      updatedAt: new Date(Date.now() - 1300),
+    })
+  );
+
+  // Smuggling an oversized string (>64 chars) at index 14 (last allowed slot) MUST FAIL
+  const fourteenValidPlusOneHuge = Array.from({ length: 14 }, (_, i) => `t_${i}`).concat(["x".repeat(65)]);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: fourteenValidPlusOneHuge,
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+
+  // Exceeding 15 items in visitedTemples MUST FAIL
+  const sixteenItems = Array.from({ length: 16 }, (_, i) => `t_${i}`);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      visitedTemples: sixteenItems,
+      updatedAt: new Date(Date.now() - 1100),
+    })
+  );
+
+  // AI Knowledge Source keywords must validate every element too
+  const badRag = validKnowledgeSourcePayload(CLAIM_ADMIN_UID, ts);
+  badRag.keywords = ["vel", "murugan", 999];
+  await assertFails(adminDb.collection("ai_knowledge_sources").doc("rag_bad_kw").set(badRag));
+
+  const hugeRagKw = validKnowledgeSourcePayload(CLAIM_ADMIN_UID, ts);
+  hugeRagKw.keywords = ["vel", "a".repeat(49)];
+  await assertFails(adminDb.collection("ai_knowledge_sources").doc("rag_huge_kw").set(hugeRagKw));
+});
+
+test("11. Per-user AI daily usage ledger enforces official model IDs, quota bounds, monotonicity, and cross-user isolation", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  const validUsage = {
+    userId: ALICE_UID,
+    dayKey: "2026-12-16",
+    requestCount: 1,
+    estimatedTokens: 420,
+    estimatedCostMicrosUsd: 168,
+    lastModelId: "gemini-3.8-flash",
+    updatedAt: ts,
+  };
+
+  // Owner create & monotonic increment succeed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").set(validUsage)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").set({
+      ...validUsage,
+      requestCount: 2,
+      estimatedTokens: 910,
+      estimatedCostMicrosUsd: 364,
+      lastModelId: "gemini-4-hydrogen",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin can monitor usage; Bob CANNOT read or write Alice's usage
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("ai_usage").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_usage").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").set({
+      ...validUsage,
+      userId: BOB_UID,
+    })
+  );
+
+  // Unverified / deprecated model ID DENIED
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-17").set({
+      ...validUsage,
+      dayKey: "2026-12-17",
+      lastModelId: "gemini-2.5-flash",
+    })
+  );
+
+  // Exceeding daily request quota (>100) DENIED
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-17").set({
+      ...validUsage,
+      dayKey: "2026-12-17",
+      requestCount: 101,
+    })
+  );
+
+  // Decrementing requestCount DENIED
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").set({
+      ...validUsage,
+      requestCount: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner can delete own AI usage during account deletion
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").delete()
+  );
+});
+
+test("12. Live Darshan channel statuses are readable by devotees and strictly admin-verified with videoId enforcement", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext(CLAIM_ADMIN_UID, { admin: true }).firestore();
+
+  const validLive = {
+    templeName: "Palani Dhandayuthapani Swamy Temple",
+    youtubeChannelId: "UC1234567890abcdefghijkl",
+    verifiedVideoId: "dQw4w9WgXcQ",
+    status: "LIVE",
+    scheduledStartNote: "Sayarakshai Deeparadhana Live",
+    officialPortalUrl: "https://palanimurugan.hrce.tn.gov.in/",
+    verifiedBy: CLAIM_ADMIN_UID,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated read denied
+  await assertFails(unauthDb.collection("live_channel_status").get());
+
+  // Non-admin write denied
+  await assertFails(
+    aliceDb.collection("live_channel_status").doc("stream_palani").set({
+      ...validLive,
+      verifiedBy: ALICE_UID,
+    })
+  );
+
+  // Admin valid LIVE with 11-char verifiedVideoId succeeds
+  await assertSucceeds(adminDb.collection("live_channel_status").doc("stream_palani").set(validLive));
+
+  // Signed-in devotee can read live statuses
+  await assertSucceeds(aliceDb.collection("live_channel_status").get());
+
+  // Admin CANNOT mark status LIVE without a verified 11-char videoId
+  await assertFails(
+    adminDb.collection("live_channel_status").doc("stream_tiruchendur").set({
+      ...validLive,
+      templeName: "Tiruchendur Temple",
+      verifiedVideoId: "",
+      status: "LIVE",
+    })
+  );
+
+  // Admin invalid YouTube channel ID (not UC + 22 chars) denied
+  await assertFails(
+    adminDb.collection("live_channel_status").doc("stream_bad_ch").set({
+      ...validLive,
+      youtubeChannelId: "INVALID_CHANNEL",
+    })
+  );
+
+  // Admin honest OFFLINE or SOURCE_UNAVAILABLE with empty videoId succeeds
+  await assertSucceeds(
+    adminDb.collection("live_channel_status").doc("stream_tiruchendur").set({
+      ...validLive,
+      templeName: "Tiruchendur Temple",
+      youtubeChannelId: "",
+      verifiedVideoId: "",
+      status: "SOURCE_UNAVAILABLE",
+    })
+  );
+});
+
+test("13. Full account deletion cleans all user-owned collections while blocking cross-user deletion", async () => {
+  const ts = new Date(Date.now() - 4000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, ts)));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("journal").doc("j1").set({
+      userId: ALICE_UID,
+      title: "Vel Worship",
+      reflection: "Chanted Kanda Sashti Kavasam at sunrise.",
+      mantraTag: "Om Saravana Bhava",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("saved_answers").doc("a1").set({
+      userId: ALICE_UID,
+      question: "Who is Lord Murugan?",
+      answer: "Lord Subramanya Swamy, son of Shiva and Parvati.",
+      language: "ENGLISH",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").doc("b1").set(
+      validBookingPayload(ALICE_UID, "DRAFT_PENDING_PORTAL", ts)
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").set({
+      userId: ALICE_UID,
+      dayKey: "2026-12-16",
+      requestCount: 1,
+      estimatedTokens: 300,
+      estimatedCostMicrosUsd: 120,
+      lastModelId: "gemini-3.5-flash-lite",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("t_alice").set(validSupportTicketPayload(ALICE_UID, "OPEN", "", ts))
+  );
+
+  // Cross-user deletion MUST fail
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("journal").doc("j1").delete());
+  await assertFails(bobDb.collection("support_tickets").doc("t_alice").delete());
+
+  // Owner deletes every piece of own data cleanly
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("journal").doc("j1").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("saved_answers").doc("a1").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").doc("b1").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc("2026-12-16").delete());
+  await assertSucceeds(aliceDb.collection("support_tickets").doc("t_alice").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+});
+

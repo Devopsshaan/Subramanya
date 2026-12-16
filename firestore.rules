@@ -30,7 +30,7 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Pure server-controlled RBAC: ZERO hardcoded emails!
+    // Pure server-controlled RBAC: ZERO hardcoded emails or client-trusted flags!
     // Admin privileges require either Firebase Auth custom claim `admin == true`
     // or a server-provisioned `/admins/{uid}` allowlist document.
     function isAdmin() {
@@ -40,10 +40,32 @@ service cloud.firestore {
       );
     }
 
-    function isValidStringList(listVal, maxSize) {
+    // --- EXHAUSTIVE ELEMENT-BY-ELEMENT STRING LIST VALIDATION (v4.1 SECURITY FIX) ---
+    // Mathematical proof of 100% element-wise type (`string`) and length (`1..maxLen`) in O(1) CEL expressions:
+    // Let S = listVal.toSet() and T = listVal.join(',').split(',').toSet() (every element of T is a string).
+    // 1) `listVal.join(',').matches('^[^,]{1,N}(,[^,]{1,N})*$')` proves every element has length 1..N (no empty, no oversized, no ',').
+    // 2) `listVal.hasAll(listVal.join(',').split(','))` proves T is a subset of S.
+    // 3) `listVal.toSet().size() == listVal.join(',').split(',').toSet().size()` proves |S| == |T|.
+    // Together, T ⊆ S and |S| == |T| implies S == T, so EVERY element at EVERY index is strictly a `string` of length 1..N!
+
+    function isValidStringList64(listVal, maxSize) {
       return listVal is list &&
              listVal.size() <= maxSize &&
-             (listVal.size() == 0 || listVal[0] is string);
+             (listVal.size() == 0 || (
+               listVal.join(',').matches('^[^,]{1,64}(,[^,]{1,64})*$') &&
+               listVal.hasAll(listVal.join(',').split(',')) &&
+               listVal.toSet().size() == listVal.join(',').split(',').toSet().size()
+             ));
+    }
+
+    function isValidStringList48(listVal, maxSize) {
+      return listVal is list &&
+             listVal.size() <= maxSize &&
+             (listVal.size() == 0 || (
+               listVal.join(',').matches('^[^,]{1,48}(,[^,]{1,48})*$') &&
+               listVal.hasAll(listVal.join(',').split(',')) &&
+               listVal.toSet().size() == listVal.join(',').split(',').toSet().size()
+             ));
     }
 
     function isValidLanguage(lang) {
@@ -68,12 +90,12 @@ service cloud.firestore {
              data.subscriptionTier is string && data.subscriptionTier in ['FREE', 'SANDBOX_PREMIUM'] &&
              (!('personalizationEnabled' in data) || data.personalizationEnabled is bool) &&
              (!('reducedMotionEnabled' in data) || data.reducedMotionEnabled is bool) &&
-             isValidStringList(data.visitedTemples, 20) &&
-             isValidStringList(data.favoriteStreamIds, 30) &&
-             (!('subscribedAlertTempleIds' in data) || isValidStringList(data.subscribedAlertTempleIds, 30)) &&
-             isValidStringList(data.bookmarkedVerseIds, 50) &&
+             isValidStringList64(data.visitedTemples, 15) &&
+             isValidStringList64(data.favoriteStreamIds, 20) &&
+             (!('subscribedAlertTempleIds' in data) || isValidStringList64(data.subscribedAlertTempleIds, 20)) &&
+             isValidStringList64(data.bookmarkedVerseIds, 25) &&
              data.kavasamLastVerseIndex is int && data.kavasamLastVerseIndex >= 0 && data.kavasamLastVerseIndex <= 500 &&
-             isValidStringList(data.watchedVideoIds, 50) &&
+             isValidStringList64(data.watchedVideoIds, 25) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -114,6 +136,32 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAiDailyUsage(data, expectedUid, expectedDayKey) {
+      return data.userId is string &&
+             data.userId == expectedUid &&
+             data.dayKey is string && data.dayKey == expectedDayKey &&
+             data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.requestCount is int && data.requestCount >= 1 && data.requestCount <= 100 &&
+             data.estimatedTokens is int && data.estimatedTokens >= 1 && data.estimatedTokens <= 500000 &&
+             data.estimatedCostMicrosUsd is int && data.estimatedCostMicrosUsd >= 0 && data.estimatedCostMicrosUsd <= 50000000 &&
+             data.lastModelId is string && data.lastModelId in ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'] &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLiveChannelStatus(data, expectedUid) {
+      return data.templeName is string && data.templeName.size() >= 1 && data.templeName.size() <= 140 &&
+             data.youtubeChannelId is string &&
+             (data.youtubeChannelId == '' || data.youtubeChannelId.matches('^UC[A-Za-z0-9_\\-]{22}$')) &&
+             data.verifiedVideoId is string &&
+             (data.verifiedVideoId == '' || data.verifiedVideoId.matches('^[A-Za-z0-9_\\-]{11}$')) &&
+             data.status is string && data.status in ['LIVE', 'UPCOMING', 'OFFLINE', 'RECORDED', 'SOURCE_UNAVAILABLE'] &&
+             (data.status != 'LIVE' || data.verifiedVideoId != '') &&
+             data.scheduledStartNote is string && data.scheduledStartNote.size() <= 180 &&
+             data.officialPortalUrl is string && data.officialPortalUrl.size() <= 400 &&
+             data.verifiedBy is string && data.verifiedBy == expectedUid &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidAdminPublishedContent(data) {
       return data.contentType is string && data.contentType in ['LIVE_STREAM', 'CINEMA_VIDEO', 'FESTIVAL', 'AUDIO_TRACK', 'SCRIPTURE', 'TEMPLE'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
@@ -147,7 +195,7 @@ service cloud.firestore {
              data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160 &&
              data.primarySummary is string && data.primarySummary.size() >= 10 && data.primarySummary.size() <= 1500 &&
              data.traditionalCommentary is string && data.traditionalCommentary.size() <= 1500 &&
-             isValidStringList(data.keywords, 20) &&
+             isValidStringList48(data.keywords, 15) &&
              data.verifiedBy is string && data.verifiedBy == expectedUid &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -235,6 +283,43 @@ service cloud.firestore {
         allow create, update, delete: if false;
       }
 
+      // Per-user daily Gemini AI usage & cost monitoring ledger
+      match /ai_usage/{dayKey} {
+        allow get: if isValidId(userId) && isValidId(dayKey) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isValidId(userId) &&
+                         isValidId(dayKey) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dayKey', 'requestCount', 'estimatedTokens',
+                           'estimatedCostMicrosUsd', 'lastModelId', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dayKey', 'requestCount', 'estimatedTokens',
+                           'estimatedCostMicrosUsd', 'lastModelId', 'updatedAt'
+                         ]) &&
+                         isValidAiDailyUsage(incoming(), userId, dayKey);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(dayKey) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dayKey', 'requestCount', 'estimatedTokens',
+                           'estimatedCostMicrosUsd', 'lastModelId', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dayKey', 'requestCount', 'estimatedTokens',
+                           'estimatedCostMicrosUsd', 'lastModelId', 'updatedAt'
+                         ]) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dayKey == existing().dayKey &&
+                         incoming().requestCount >= existing().requestCount &&
+                         isValidAiDailyUsage(incoming(), userId, dayKey);
+
+        allow delete: if isValidId(userId) && isValidId(dayKey) && isOwner(userId);
+      }
+
       match /journal/{entryId} {
         allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
         allow list: if isValidId(userId) && isOwner(userId);
@@ -310,6 +395,28 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(requestId) && isOwner(userId);
       }
+    }
+
+    // Verified Live Darshan channel statuses written by Cloud Functions or verified Admins
+    match /live_channel_status/{channelId} {
+      allow get: if isValidId(channelId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create, update: if isValidId(channelId) &&
+                               isAdmin() &&
+                               incoming().keys().hasAll([
+                                 'templeName', 'youtubeChannelId', 'verifiedVideoId',
+                                 'status', 'scheduledStartNote', 'officialPortalUrl',
+                                 'verifiedBy', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'templeName', 'youtubeChannelId', 'verifiedVideoId',
+                                 'status', 'scheduledStartNote', 'officialPortalUrl',
+                                 'verifiedBy', 'updatedAt'
+                               ]) &&
+                               isValidLiveChannelStatus(incoming(), request.auth.uid);
+
+      allow delete: if isValidId(channelId) && isAdmin();
     }
 
     match /published_content/{contentId} {

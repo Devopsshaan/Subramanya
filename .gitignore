@@ -19,4 +19,5 @@ debug.keystore
 .android-preview/
 *-debug.log
 .v3_backup/
+.v4_backup/
 

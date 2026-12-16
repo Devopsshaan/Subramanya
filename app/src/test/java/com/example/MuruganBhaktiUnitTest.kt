@@ -1,11 +1,14 @@
 package com.example
 
+import com.example.billing.EntitlementResolver
+import com.example.billing.PlayBillingProductIds
 import com.example.data.AdminContentType
 import com.example.data.AdminPublishedContent
 import com.example.data.AiKnowledgeSource
 import com.example.data.AppLanguage
 import com.example.data.CinemaFormat
 import com.example.data.HinduKnowledgeCorpus
+import com.example.data.LiveChannelStatusRecord
 import com.example.data.MuruganCatalog
 import com.example.data.SandboxBillingGateway
 import com.example.data.ServerSubscriptionEntitlement
@@ -36,6 +39,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MuruganBhaktiUnitTest {
@@ -50,6 +55,15 @@ class MuruganBhaktiUnitTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    private fun resolveAssetFile(relativePath: String): File {
+        val candidates = listOf(
+            File("src/main/assets/$relativePath"),
+            File("app/src/main/assets/$relativePath")
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: throw AssertionError("Expected Android asset at $relativePath")
     }
 
     @Test
@@ -107,7 +121,7 @@ class MuruganBhaktiUnitTest {
     }
 
     @Test
-    fun `youtube live discovery service sanitizes video IDs, builds nocookie embeds, and rejects search URLs`() {
+    fun `youtube live discovery service sanitizes IDs, validates channel IDs, enforces HTTPS, and parses secure backend JSON`() {
         assertEquals("dQw4w9WgXcQ", YouTubeLiveDiscoveryService.extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
         assertEquals("dQw4w9WgXcQ", YouTubeLiveDiscoveryService.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"))
         assertEquals("dQw4w9WgXcQ", YouTubeLiveDiscoveryService.extractYouTubeVideoId("https://www.youtube.com/live/dQw4w9WgXcQ?si=abc"))
@@ -115,9 +129,50 @@ class MuruganBhaktiUnitTest {
         assertNull(YouTubeLiveDiscoveryService.extractYouTubeVideoId("https://www.youtube.com/results?search_query=palani+murugan"))
         assertNull(YouTubeLiveDiscoveryService.extractYouTubeVideoId("https://palanimurugan.hrce.tn.gov.in/"))
 
+        assertTrue(YouTubeLiveDiscoveryService.isValidYouTubeChannelId("UC1234567890abcdefghijkl"))
+        assertFalse(YouTubeLiveDiscoveryService.isValidYouTubeChannelId("PL1234567890abcdefghij"))
+        assertFalse(YouTubeLiveDiscoveryService.isValidYouTubeChannelId("short"))
+
+        assertTrue(YouTubeLiveDiscoveryService.isSafeHttpsEndpoint("https://us-central1-app.cloudfunctions.net/discoverLiveDarshan"))
+        assertFalse(YouTubeLiveDiscoveryService.isSafeHttpsEndpoint("http://insecure.example.com/api"))
+        assertFalse(YouTubeLiveDiscoveryService.isSafeHttpsEndpoint("https://localhost/api"))
+
         val embed = YouTubeLiveDiscoveryService.buildAuthorizedEmbedUrl("dQw4w9WgXcQ")
         assertNotNull(embed)
         assertTrue(embed!!.startsWith("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"))
+
+        val fallback = MuruganCatalog.liveDarshanChannels.first()
+
+        // Backend discovery parser: LIVE with videoId
+        val liveRes = YouTubeLiveDiscoveryService.parseBackendDiscoveryJson(
+            """{"status":"LIVE","videoId":"dQw4w9WgXcQ","message":"Palani Evening Deeparadhana"}""",
+            fallbackChannel = fallback
+        )
+        assertEquals(StreamAvailabilityStatus.LIVE, liveRes.status)
+        assertEquals("dQw4w9WgXcQ", liveRes.discoveredVideoId)
+        assertTrue(liveRes.reachable)
+
+        // Backend discovery parser: refuses fabricated LIVE without videoId
+        val brokenLive = YouTubeLiveDiscoveryService.parseBackendDiscoveryJson(
+            """{"status":"LIVE","videoId":"","message":"Broken"}""",
+            fallbackChannel = fallback
+        )
+        assertEquals(StreamAvailabilityStatus.SOURCE_UNAVAILABLE, brokenLive.status)
+        assertNull(brokenLive.discoveredVideoId)
+
+        // Backend discovery parser: UPCOMING and OFFLINE
+        val upcomingRes = YouTubeLiveDiscoveryService.parseBackendDiscoveryJson(
+            """{"status":"UPCOMING","videoId":"dQw4w9WgXcQ","scheduledStartNote":"2026-11-15T12:30:00Z","message":"Upcoming Skanda Sashti"}""",
+            fallbackChannel = fallback
+        )
+        assertEquals(StreamAvailabilityStatus.UPCOMING, upcomingRes.status)
+        assertTrue(upcomingRes.diagnosticMessage.contains("Upcoming"))
+
+        val offlineRes = YouTubeLiveDiscoveryService.parseBackendDiscoveryJson(
+            """{"status":"OFFLINE","message":"No live broadcast active"}""",
+            fallbackChannel = fallback
+        )
+        assertEquals(StreamAvailabilityStatus.OFFLINE, offlineRes.status)
     }
 
     @Test
@@ -163,13 +218,20 @@ class MuruganBhaktiUnitTest {
     }
 
     @Test
-    fun `ai model registry enforces valid ThinkingLevels and rate limiter guards session quotas`() {
+    fun `ai model registry enforces official Firebase AI Logic models, ThinkingLevels, rate limits, and cost telemetry`() {
         val models = AiModelRegistry.allModels
         assertEquals(3, models.size)
-        // gemini-4-hydrogen & gemini-3.8-flash must NOT use ThinkingLevel.MINIMAL
         val pro = AiModelRegistry.SCHOLARLY_PRO
         val flash = AiModelRegistry.BALANCED_FLASH
         val lite = AiModelRegistry.SWIFT_LITE
+
+        assertTrue(AiModelRegistry.isOfficiallySupported(pro.modelId))
+        assertTrue(AiModelRegistry.isOfficiallySupported(flash.modelId))
+        assertTrue(AiModelRegistry.isOfficiallySupported(lite.modelId))
+        assertFalse(AiModelRegistry.isOfficiallySupported("gemini-1.5-pro"))
+        assertFalse(AiModelRegistry.isOfficiallySupported("gemini-2.0-flash"))
+        assertFalse(AiModelRegistry.isOfficiallySupported("gemini-2.5-flash"))
+
         assertEquals(ThinkingLevel.LOW, pro.thinkingLevel)
         assertEquals(ThinkingLevel.LOW, flash.thinkingLevel)
         assertEquals(ThinkingLevel.MINIMAL, lite.thinkingLevel)
@@ -181,83 +243,256 @@ class MuruganBhaktiUnitTest {
         val rateLimited = tracker.checkAndRecordRequest(100)
         assertNotNull("Expected per-minute rate limit error", rateLimited)
 
-        // Advance past 60s window
         fakeClock += 65_000L
         assertNull(tracker.checkAndRecordRequest(100))
-        tracker.recordResponseChars(400)
-        val snap = tracker.snapshot(pro.label)
+        val (tokens, costMicrosUsd) = tracker.recordResponseChars(400, flash)
+        assertTrue(tokens > 0)
+        assertTrue(costMicrosUsd > 0)
+
+        val snap = tracker.snapshot(flash)
         assertEquals(3, snap.queriesUsed)
+        assertEquals(flash.modelId, snap.activeModelId)
         assertTrue(snap.estimatedTokens > 100)
+        assertTrue(snap.estimatedCostMicrosUsd > 0)
+        assertTrue(snap.estimatedCostDisplay.startsWith("$"))
     }
 
     @Test
-    fun `billing gateway provides 5 transparent plans, server-verified restore, cancel, and failure recovery`() {
+    fun `zero-trust entitlement resolver never trusts client profile for paid tiers and handles active, grace, cancelled, expired, and sandbox states`() {
+        val now = 1_750_000_000_000L
+
+        // Client profile tampered to claim ANNUAL without server entitlement -> MUST resolve to FREE
+        val forgedClient = EntitlementResolver.resolve(
+            serverEntitlements = emptyList(),
+            clientProfileTierRaw = SubscriptionTier.ANNUAL.name,
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.FREE, forgedClient.effectiveTier)
+        assertFalse(forgedClient.isProductionVerified)
+
+        // Unverified server doc (verifiedServerSide = false) -> MUST resolve to FREE
+        val unverifiedServer = EntitlementResolver.resolve(
+            serverEntitlements = listOf(
+                ServerSubscriptionEntitlement(
+                    id = "fake",
+                    planId = "FAMILY",
+                    status = "ACTIVE",
+                    verifiedServerSide = false,
+                    expiresAtMillis = now + 86_400_000L
+                )
+            ),
+            clientProfileTierRaw = "FREE",
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.FREE, unverifiedServer.effectiveTier)
+
+        // Verified ACTIVE Google Play subscription
+        val active = EntitlementResolver.resolve(
+            serverEntitlements = listOf(
+                ServerSubscriptionEntitlement(
+                    id = PlayBillingProductIds.ANNUAL_SUB,
+                    planId = "ANNUAL",
+                    productId = PlayBillingProductIds.ANNUAL_SUB,
+                    status = "ACTIVE",
+                    provider = "GOOGLE_PLAY",
+                    verifiedServerSide = true,
+                    expiresAtMillis = now + 86_400_000L
+                )
+            ),
+            clientProfileTierRaw = "FREE",
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.ANNUAL, active.effectiveTier)
+        assertTrue(active.isProductionVerified)
+        assertEquals(PlayBillingProductIds.ANNUAL_SUB, active.activeProductId)
+
+        // Verified GRACE_PERIOD retains access with warning badge
+        val grace = EntitlementResolver.resolve(
+            serverEntitlements = listOf(
+                ServerSubscriptionEntitlement(
+                    id = PlayBillingProductIds.MONTHLY_SUB,
+                    planId = "MONTHLY",
+                    productId = PlayBillingProductIds.MONTHLY_SUB,
+                    status = "GRACE_PERIOD",
+                    provider = "GOOGLE_PLAY",
+                    verifiedServerSide = true,
+                    expiresAtMillis = now + 43_200_000L
+                )
+            ),
+            clientProfileTierRaw = "FREE",
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.MONTHLY, grace.effectiveTier)
+        assertTrue(grace.isProductionVerified)
+        assertTrue(grace.statusBadge.contains("Grace Period"))
+
+        // Cancelled but not yet expired retains access until expiry
+        val cancelledUntilExpiry = EntitlementResolver.resolve(
+            serverEntitlements = listOf(
+                ServerSubscriptionEntitlement(
+                    id = PlayBillingProductIds.FAMILY_SUB,
+                    planId = "FAMILY",
+                    productId = PlayBillingProductIds.FAMILY_SUB,
+                    status = "CANCELLED_UNTIL_EXPIRY",
+                    provider = "GOOGLE_PLAY",
+                    verifiedServerSide = true,
+                    autoRenewing = false,
+                    expiresAtMillis = now + 86_400_000L
+                )
+            ),
+            clientProfileTierRaw = "FREE",
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.FAMILY, cancelledUntilExpiry.effectiveTier)
+        assertTrue(cancelledUntilExpiry.statusBadge.contains("Cancelled"))
+
+        // Past expiry -> MUST downgrade to FREE
+        val expired = EntitlementResolver.resolve(
+            serverEntitlements = listOf(
+                ServerSubscriptionEntitlement(
+                    id = PlayBillingProductIds.MONTHLY_SUB,
+                    planId = "MONTHLY",
+                    status = "ACTIVE",
+                    verifiedServerSide = true,
+                    expiresAtMillis = now - 10_000L
+                )
+            ),
+            clientProfileTierRaw = "FREE",
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.FREE, expired.effectiveTier)
+        assertFalse(expired.isProductionVerified)
+
+        // Sandbox preview is explicitly isolated from production
+        val sandbox = EntitlementResolver.resolve(
+            serverEntitlements = emptyList(),
+            clientProfileTierRaw = SubscriptionTier.SANDBOX_PREMIUM.name,
+            nowMillis = now
+        )
+        assertEquals(SubscriptionTier.SANDBOX_PREMIUM, sandbox.effectiveTier)
+        assertTrue(sandbox.isSandboxPreview)
+        assertFalse(sandbox.isProductionVerified)
+    }
+
+    @Test
+    fun `billing gateway exposes canonical Google Play product SKUs and safe sandbox recovery`() {
         val gateway = SandboxBillingGateway()
         assertFalse(gateway.isLiveBillingConfigured)
         assertEquals(5, gateway.availablePlans.size)
 
-        // Paid plan refuses fake payment without Play Billing credentials
+        val paidPlans = gateway.availablePlans.filter { it.requiresPlayBilling }
+        assertEquals(4, paidPlans.size)
+        assertTrue(paidPlans.any { it.productId == PlayBillingProductIds.MONTHLY_SUB })
+        assertTrue(paidPlans.any { it.productId == PlayBillingProductIds.ANNUAL_SUB })
+        assertTrue(paidPlans.any { it.productId == PlayBillingProductIds.FAMILY_SUB })
+        assertTrue(paidPlans.any { it.productId == PlayBillingProductIds.LEARNING_PASS_INAPP })
+
         val paidAttempt = gateway.requestTierChange(SubscriptionTier.ANNUAL)
         assertTrue(paidAttempt.isError)
         assertFalse(paidAttempt.serverReceiptVerified)
         assertEquals(SubscriptionTier.FREE, paidAttempt.targetTier)
 
-        // Sandbox preview succeeds honestly
-        val sandbox = gateway.requestTierChange(SubscriptionTier.SANDBOX_PREMIUM)
-        assertFalse(sandbox.isError)
-        assertTrue(sandbox.isSandbox)
-        assertEquals(SubscriptionTier.SANDBOX_PREMIUM, sandbox.targetTier)
-
-        // Restore with verified server entitlement restores plan
         val restored = gateway.restorePurchases(
             listOf(
                 ServerSubscriptionEntitlement(
-                    id = "sub_1",
+                    id = PlayBillingProductIds.FAMILY_SUB,
                     planId = SubscriptionTier.FAMILY.name,
+                    productId = PlayBillingProductIds.FAMILY_SUB,
                     status = "ACTIVE",
                     provider = "GOOGLE_PLAY",
-                    verifiedServerSide = true
+                    verifiedServerSide = true,
+                    expiresAtMillis = System.currentTimeMillis() + 86_400_000L
                 )
             )
         )
         assertTrue(restored.serverReceiptVerified)
         assertEquals(SubscriptionTier.FAMILY, restored.targetTier)
 
-        // Payment failure recovery leaves user safely on FREE
         val failed = gateway.simulatePaymentFailure(SubscriptionTier.MONTHLY)
         assertTrue(failed.isError)
         assertEquals(SubscriptionTier.FREE, failed.targetTier)
-
-        // Cancel returns FREE
         assertEquals(SubscriptionTier.FREE, gateway.cancelSubscription().targetTier)
     }
 
     @Test
-    fun `temple3d html asset implements Cook-Torrance PBR shaders, procedural normals, twin doors, and strict GLSL ES 1_00`() {
-        val candidates = listOf(
-            File("src/main/assets/temple3d.html"),
-            File("app/src/main/assets/temple3d.html")
+    fun `all 5 bundled temple GLB binaries are spec-compliant glTF 2_0 assets with embedded PBR textures`() {
+        val expectedGlbs = listOf(
+            "models/sanctum_vel_murti.glb",
+            "models/rajagopuram.glb",
+            "models/temple_doors_bell.glb",
+            "models/brass_kuthuvilakku.glb",
+            "models/carved_pillar.glb"
         )
-        val htmlFile = candidates.firstOrNull { it.exists() }
-        assertNotNull("temple3d.html asset must exist", htmlFile)
-        val html = htmlFile!!.readText()
+        var totalBytes = 0L
+        expectedGlbs.forEach { relPath ->
+            val file = resolveAssetFile(relPath)
+            val bytes = file.readBytes()
+            totalBytes += bytes.size
+            assertTrue("$relPath too small (${bytes.size} bytes)", bytes.size > 40_000)
 
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = buf.int
+            val version = buf.int
+            val totalLen = buf.int
+            assertEquals("Invalid glTF magic in $relPath", 0x46546C67, magic)
+            assertEquals("Expected glTF version 2 in $relPath", 2, version)
+            assertEquals("GLB header length mismatch in $relPath", bytes.size, totalLen)
+
+            val jsonChunkLen = buf.int
+            val jsonChunkType = buf.int
+            assertEquals("First chunk must be JSON in $relPath", 0x4E4F534A, jsonChunkType)
+            val jsonText = String(bytes, 20, jsonChunkLen, Charsets.UTF_8)
+            assertTrue("Missing meshes in $relPath", jsonText.contains("\"meshes\""))
+            assertTrue("Missing PBR materials in $relPath", jsonText.contains("\"pbrMetallicRoughness\""))
+            assertTrue("Missing embedded PNG textures in $relPath", jsonText.contains("\"image/png\""))
+        }
+        assertTrue("Expected > 1 MB of real bundled GLB assets, got $totalBytes", totalBytes > 1_000_000L)
+
+        val manifestFile = resolveAssetFile("models/manifest.json")
+        val manifest = manifestFile.readText()
+        assertTrue(manifest.contains("sanctum_vel_murti.glb"))
+        assertTrue(manifest.contains("rajagopuram.glb"))
+    }
+
+    @Test
+    fun `temple3d html renderer parses binary GLB assets, streams by priority, enforces GPU tiers, and obeys strict GLSL ES 1_00`() {
+        val html = resolveAssetFile("temple3d.html").readText()
+
+        assertTrue("Expected binary GLB 2.0 parser", html.contains("parseAndUploadGLB"))
+        assertTrue("Expected progressive asset streamer", html.contains("streamAssets"))
+        assertTrue("Expected GPU quality tier API", html.contains("setQuality"))
         assertTrue("Expected Cook-Torrance GGX shader", html.contains("D_GGX") && html.contains("G_SchlickGGX"))
-        assertTrue("Expected procedural normal map generator", html.contains("createProceduralPBRTextures"))
-        assertTrue("Expected sculpted lathe geometry", html.contains("addLathe"))
+        assertTrue("Expected AndroidTempleBridge progress hook", html.contains("AndroidTempleBridge"))
         assertTrue("Expected twin sanctum door animation API", html.contains("toggleDoors"))
         assertTrue("Expected environment switcher API", html.contains("setEnvironment"))
         assertTrue("Expected walk locomotion API", html.contains("stepForward"))
         assertFalse("GLSL ES 1.00 forbids mat3(uModel) constructor", html.contains("mat3(uModel)"))
+        assertFalse("GLSL ES 1.00 without OES_standard_derivatives forbids dFdx", html.contains("dFdx("))
     }
 
     @Test
-    fun `viewmodel mergedLiveChannels converts verified admin YouTube ID into nocookie embed and blocks search URLs`() {
+    fun `viewmodel mergedLiveChannels applies verified server statuses and converts valid admin YouTube IDs while blocking search URLs`() {
         val vm = MuruganViewModel(
             repository = null,
             currentUserId = "test_u",
             initialDisplayName = "Devotee",
             isGuestMode = true
+        )
+        val serverStatuses = listOf(
+            LiveChannelStatusRecord(
+                id = "stream_palani",
+                templeName = "Palani Dhandayuthapani Swamy Temple",
+                youtubeChannelId = "UC1234567890abcdefghijkl",
+                verifiedVideoId = "dQw4w9WgXcQ",
+                status = "LIVE",
+                scheduledStartNote = "Evening Sayarakshai Deeparadhana Live"
+            ),
+            LiveChannelStatusRecord(
+                id = "stream_tiruchendur",
+                templeName = "Tiruchendur",
+                verifiedVideoId = "",
+                status = "LIVE" // Invalid LIVE without videoId must downgrade honestly
+            )
         )
         val adminPublished = listOf(
             AdminPublishedContent(
@@ -283,7 +518,16 @@ class MuruganBhaktiUnitTest {
                 approvalStatus = "APPROVED"
             )
         )
-        val merged = vm.mergedLiveChannels(adminPublished)
+        val merged = vm.mergedLiveChannels(adminPublished, serverStatuses)
+
+        val palani = merged.first { it.id == "stream_palani" }
+        assertEquals(StreamAvailabilityStatus.LIVE, palani.status)
+        assertEquals("dQw4w9WgXcQ", palani.videoId)
+        assertTrue(palani.embedUrl.startsWith("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"))
+
+        val tiruchendur = merged.first { it.id == "stream_tiruchendur" }
+        assertEquals(StreamAvailabilityStatus.SOURCE_UNAVAILABLE, tiruchendur.status)
+
         val ytChan = merged.first { it.id == "admin_yt_1" }
         assertEquals("dQw4w9WgXcQ", ytChan.videoId)
         assertTrue(ytChan.embedUrl.startsWith("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"))
@@ -309,7 +553,7 @@ class MuruganBhaktiUnitTest {
         advanceUntilIdle()
 
         vm.incrementJapa()
-        vm.toggleTempleAlert("palani_live")
+        vm.toggleTempleAlert("stream_palani")
         vm.setLanguage(AppLanguage.TAMIL)
         vm.setPersonalizationEnabled(false)
         vm.setReducedMotionEnabled(true)
@@ -330,7 +574,7 @@ class MuruganBhaktiUnitTest {
         val updatedProfile = (vm.profileState.value as DataUiState.Success).data
         assertEquals(1L, updatedProfile.japaTodayCount)
         assertEquals(AppLanguage.TAMIL.name, updatedProfile.preferredLanguage)
-        assertTrue(updatedProfile.subscribedAlertTempleIds.contains("palani_live"))
+        assertTrue(updatedProfile.subscribedAlertTempleIds.contains("stream_palani"))
         assertFalse(updatedProfile.personalizationEnabled)
         assertTrue(updatedProfile.reducedMotionEnabled)
         assertEquals(1, vm.userSupportTickets.value.size)

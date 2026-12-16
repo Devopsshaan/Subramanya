@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -130,7 +133,7 @@ fun VirtualTempleScreen(
     var showWalkPad by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var statusFeedback by remember {
-        mutableStateOf("Virtual Temple 4.0 · Cook-Torrance PBR + Sculpted Lathe Architecture · Drag to look, pinch to zoom")
+        mutableStateOf("Virtual Temple 4.1 · Streaming glTF 2.0 (.glb) PBR Assets · Drag to look, pinch to zoom")
     }
 
     DisposableEffect(Unit) {
@@ -151,10 +154,67 @@ fun VirtualTempleScreen(
                     WebView(context).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.allowFileAccess = true
+                        settings.allowFileAccess = false
                         settings.cacheMode = WebSettings.LOAD_NO_CACHE
                         webChromeClient = WebChromeClient()
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onAssetProgress(loaded: Int, total: Int, tris: Int, lastAsset: String) {
+                                    post {
+                                        statusFeedback = if (loaded >= total) {
+                                            "glTF 2.0 PBR Ready · $loaded/$total GLB Models ($tris unique tris) · Drag to orbit"
+                                        } else {
+                                            "Streaming GLB ($loaded/$total): $lastAsset..."
+                                        }
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun onWebGLUnavailable(reason: String) {
+                                    post {
+                                        use2DFallback = true
+                                        statusFeedback = "Switched to 2D High-Res Fallback ($reason)"
+                                    }
+                                }
+                            },
+                            "AndroidTempleBridge"
+                        )
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
+                                if (uri.scheme == "https" && uri.host == "appassets.muruganbhakti.local") {
+                                    val rawPath = uri.path.orEmpty().removePrefix("/assets/").removePrefix("/")
+                                    if (rawPath.isEmpty() || rawPath.contains("..") || rawPath.startsWith("/")) {
+                                        return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+                                    }
+                                    return runCatching {
+                                        val mime = when {
+                                            rawPath.endsWith(".html") -> "text/html"
+                                            rawPath.endsWith(".glb") -> "model/gltf-binary"
+                                            rawPath.endsWith(".json") -> "application/json"
+                                            rawPath.endsWith(".png") -> "image/png"
+                                            else -> "application/octet-stream"
+                                        }
+                                        val stream = context.assets.open(rawPath)
+                                        WebResourceResponse(
+                                            mime,
+                                            if (mime.startsWith("text/") || mime == "application/json") "UTF-8" else null,
+                                            200,
+                                            "OK",
+                                            mapOf("Access-Control-Allow-Origin" to "https://appassets.muruganbhakti.local"),
+                                            stream
+                                        )
+                                    }.getOrElse {
+                                        WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), null)
+                                    }
+                                }
+                                return super.shouldInterceptRequest(view, request)
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 val mode = LIGHTING_MODES[lightingIdx]
                                 val q = QUALITY_TIERS[qualityIdx]
@@ -167,7 +227,7 @@ fun VirtualTempleScreen(
                             }
                         }
                         setBackgroundColor(android.graphics.Color.parseColor("#080E1C"))
-                        loadUrl("file:///android_asset/temple3d.html")
+                        loadUrl("https://appassets.muruganbhakti.local/assets/temple3d.html")
                         webViewRef = this
                     }
                 },
@@ -573,7 +633,7 @@ fun VirtualTempleScreen(
             containerColor = MidnightElevated,
             title = {
                 Text(
-                    text = "Virtual Murugan Temple 4.0 (PBR)",
+                    text = "Virtual Murugan Temple 4.1 (glTF 2.0 PBR)",
                     style = MaterialTheme.typography.headlineMedium,
                     color = AntiqueGold
                 )
@@ -581,12 +641,12 @@ fun VirtualTempleScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Built with a Cook-Torrance GGX PBR shader, procedural 512×512 carved granite/brass/teak normal & roughness/AO texture maps, sculpted lathe pillars, 7-tier curved Rajagopuram with revolved Kalasams, animated carved sanctum doors, volumetric light beams, rising incense smoke, swaying palms, and 3 switchable temple environments (Classic Mandapam, Palani Hills, Tiruchendur Seashore).",
+                        text = "Asset-based 3D PBR architecture streaming 5 bundled glTF 2.0 binary (.glb) models (23,992 unique triangles with embedded PNG base-color, tangent-space normal, and metallic-roughness maps): Sanctum Vel & Shanmukha Prabhavali, Carved Teak Twin Doors & Chola Bell, Brass Kuthuvilakku Oil Lamps, Vijayanagara Mandapam Pillars, and a 7-tier Dravidian Rajagopuram, rendered via Cook-Torrance GGX PBR with GPU quality tiers and automatic 2D fallback.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Authenticity Notice: This is an artistic 3D virtual devotional reconstruction—not a live camera feed or exact replica of a physical temple idol. Use Live Darshan for official temple portals.",
+                        text = "Authenticity Notice: All bundled .glb models are original devotional architectural CAD reconstructions—not photographic scans of copyrighted temple idols or live sanctum cameras. Use Live Darshan for official temple portals.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

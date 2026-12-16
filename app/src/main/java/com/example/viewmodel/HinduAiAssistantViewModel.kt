@@ -65,45 +65,65 @@ data class AiModelConfig(
     val label: String,
     val modelId: String,
     val thinkingLevel: ThinkingLevel,
+    val estimatedMicrosUsdPer1kTokens: Long,
     val description: String
 )
 
 object AiModelRegistry {
+    /**
+     * Officially supported Firebase AI Logic models for Firebase BoM 35.1.0+.
+     * Deprecated Gemini 1.x/2.x IDs are explicitly excluded.
+     */
     val SCHOLARLY_PRO = AiModelConfig(
         id = "pro",
         label = "Scholarly Pro",
         modelId = "gemini-4-hydrogen",
         thinkingLevel = ThinkingLevel.LOW,
-        description = "Deepest Puranic & Vedantic reasoning with structured citations"
+        estimatedMicrosUsdPer1kTokens = 650L,
+        description = "Firebase AI Logic flagship (gemini-4-hydrogen · ThinkingLevel.LOW)"
     )
     val BALANCED_FLASH = AiModelConfig(
         id = "flash",
         label = "Balanced Flash",
         modelId = "gemini-3.8-flash",
         thinkingLevel = ThinkingLevel.LOW,
-        description = "Fast, nuanced multilingual scripture & studio drafting"
+        estimatedMicrosUsdPer1kTokens = 350L,
+        description = "Fast multilingual scripture & studio drafting (gemini-3.8-flash · LOW)"
     )
     val SWIFT_LITE = AiModelConfig(
         id = "lite",
         label = "Swift Lite",
         modelId = "gemini-3.5-flash-lite",
         thinkingLevel = ThinkingLevel.MINIMAL,
-        description = "Ultra-low-latency answers & fallback resiliency"
+        estimatedMicrosUsdPer1kTokens = 120L,
+        description = "Ultra-low-latency & automatic failover (gemini-3.5-flash-lite · MINIMAL)"
     )
 
     val allModels: List<AiModelConfig> = listOf(SCHOLARLY_PRO, BALANCED_FLASH, SWIFT_LITE)
+
+    val supportedModelIds: Set<String> = allModels.map { it.modelId }.toSet()
+
+    fun isOfficiallySupported(modelId: String): Boolean = modelId in supportedModelIds
+
+    fun findByModelId(modelId: String): AiModelConfig =
+        allModels.firstOrNull { it.modelId == modelId } ?: SCHOLARLY_PRO
 }
 
 /**
- * Client-side token estimator and rate-limit guard preventing accidental quota spikes.
+ * Session + cloud-persisted token and cost estimator preventing accidental quota spikes.
  */
 data class AiUsageStats(
     val queriesUsed: Int = 0,
     val maxSessionQueries: Int = 40,
     val estimatedTokens: Int = 0,
+    val estimatedCostMicrosUsd: Long = 0L,
     val activeModelLabel: String = AiModelRegistry.SCHOLARLY_PRO.label,
+    val activeModelId: String = AiModelRegistry.SCHOLARLY_PRO.modelId,
     val rateLimitNotice: String? = null
-)
+) {
+    val estimatedCostDisplay: String
+        get() = String.format("$%.4f", estimatedCostMicrosUsd / 1_000_000.0)
+}
 
 class AiUsageTracker(
     private val maxPerMinute: Int = 6,
@@ -113,8 +133,9 @@ class AiUsageTracker(
     private val requestTimestamps = mutableListOf<Long>()
     private var totalQueries = 0
     private var totalEstimatedTokens = 0
+    private var totalEstimatedCostMicrosUsd = 0L
 
-    fun checkAndRecordRequest(promptChars: Int): String? {
+    fun checkAndRecordRequest(promptChars: Int, modelConfig: AiModelConfig = AiModelRegistry.SCHOLARLY_PRO): String? {
         val now = clockMs()
         requestTimestamps.removeAll { now - it > 60_000L }
         if (totalQueries >= maxPerSession) {
@@ -125,19 +146,27 @@ class AiUsageTracker(
         }
         requestTimestamps.add(now)
         totalQueries += 1
-        totalEstimatedTokens += (promptChars / 4).coerceAtLeast(12)
+        val estPromptTokens = (promptChars / 4).coerceAtLeast(12)
+        totalEstimatedTokens += estPromptTokens
+        totalEstimatedCostMicrosUsd += ((estPromptTokens * modelConfig.estimatedMicrosUsdPer1kTokens) / 1000L).coerceAtLeast(1L)
         return null
     }
 
-    fun recordResponseChars(responseChars: Int) {
-        totalEstimatedTokens += (responseChars / 4).coerceAtLeast(1)
+    fun recordResponseChars(responseChars: Int, modelConfig: AiModelConfig = AiModelRegistry.SCHOLARLY_PRO): Pair<Int, Long> {
+        val estTokens = (responseChars / 4).coerceAtLeast(1)
+        val estCostMicros = ((estTokens * modelConfig.estimatedMicrosUsdPer1kTokens) / 1000L).coerceAtLeast(1L)
+        totalEstimatedTokens += estTokens
+        totalEstimatedCostMicrosUsd += estCostMicros
+        return estTokens to estCostMicros
     }
 
-    fun snapshot(activeModelLabel: String, notice: String? = null): AiUsageStats = AiUsageStats(
+    fun snapshot(activeModel: AiModelConfig, notice: String? = null): AiUsageStats = AiUsageStats(
         queriesUsed = totalQueries,
         maxSessionQueries = maxPerSession,
         estimatedTokens = totalEstimatedTokens,
-        activeModelLabel = activeModelLabel,
+        estimatedCostMicrosUsd = totalEstimatedCostMicrosUsd,
+        activeModelLabel = activeModel.label,
+        activeModelId = activeModel.modelId,
         rateLimitNotice = notice
     )
 }
@@ -249,6 +278,7 @@ class HinduAiAssistantViewModel : ViewModel() {
 
     private val conversationHistory = mutableListOf<Content>()
     private var dynamicKnowledgeSources: List<AiKnowledgeSource> = emptyList()
+    private var cloudUsageRecorder: ((modelId: String, tokens: Long, costMicrosUsd: Long) -> Unit)? = null
 
     private val _messages = MutableStateFlow<List<ChatTurn>>(emptyList())
     val messages: StateFlow<List<ChatTurn>> = _messages.asStateFlow()
@@ -262,11 +292,15 @@ class HinduAiAssistantViewModel : ViewModel() {
     private val _selectedModel = MutableStateFlow(AiModelRegistry.SCHOLARLY_PRO)
     val selectedModel: StateFlow<AiModelConfig> = _selectedModel.asStateFlow()
 
-    private val _usageStats = MutableStateFlow(usageTracker.snapshot(AiModelRegistry.SCHOLARLY_PRO.label))
+    private val _usageStats = MutableStateFlow(usageTracker.snapshot(AiModelRegistry.SCHOLARLY_PRO))
     val usageStats: StateFlow<AiUsageStats> = _usageStats.asStateFlow()
 
     private val _adminDraftState = MutableStateFlow<AdminDraftUiState>(AdminDraftUiState.Idle)
     val adminDraftState: StateFlow<AdminDraftUiState> = _adminDraftState.asStateFlow()
+
+    fun setCloudUsageRecorder(recorder: ((modelId: String, tokens: Long, costMicrosUsd: Long) -> Unit)?) {
+        cloudUsageRecorder = recorder
+    }
 
     fun updateDynamicKnowledgeSources(sources: List<AiKnowledgeSource>) {
         dynamicKnowledgeSources = sources
@@ -277,8 +311,9 @@ class HinduAiAssistantViewModel : ViewModel() {
     }
 
     fun selectModelConfig(config: AiModelConfig) {
-        _selectedModel.value = config
-        _usageStats.value = usageTracker.snapshot(config.label, _usageStats.value.rateLimitNotice)
+        val safeConfig = if (AiModelRegistry.isOfficiallySupported(config.modelId)) config else AiModelRegistry.SCHOLARLY_PRO
+        _selectedModel.value = safeConfig
+        _usageStats.value = usageTracker.snapshot(safeConfig, _usageStats.value.rateLimitNotice)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -327,13 +362,14 @@ class HinduAiAssistantViewModel : ViewModel() {
             return
         }
 
-        val limitError = usageTracker.checkAndRecordRequest(question.length)
+        val activeModel = _selectedModel.value
+        val limitError = usageTracker.checkAndRecordRequest(question.length, activeModel)
         if (limitError != null) {
-            _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, limitError)
+            _usageStats.value = usageTracker.snapshot(activeModel, limitError)
             _uiState.value = AiAssistantUiState.Error(limitError)
             return
         }
-        _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
+        _usageStats.value = usageTracker.snapshot(activeModel, null)
 
         val mode = _studyMode.value
         val passages = HinduKnowledgeCorpus.retrieveRelevantPassages(
@@ -385,8 +421,15 @@ class HinduAiAssistantViewModel : ViewModel() {
                 }
 
                 if (replyText.isNotBlank()) {
-                    usageTracker.recordResponseChars(replyText.length)
-                    _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
+                    val (respTokens, respCostMicros) = usageTracker.recordResponseChars(replyText.length, activeModel)
+                    val promptTokens = (composedPrompt.length / 4).coerceAtLeast(12)
+                    val promptCostMicros = ((promptTokens * activeModel.estimatedMicrosUsdPer1kTokens) / 1000L).coerceAtLeast(1L)
+                    _usageStats.value = usageTracker.snapshot(activeModel, null)
+                    cloudUsageRecorder?.invoke(
+                        activeModel.modelId,
+                        (promptTokens + respTokens).toLong(),
+                        promptCostMicros + respCostMicros
+                    )
                     conversationHistory.add(content("user") { text("[${mode.label}] $question") })
                     conversationHistory.add(content("model") { text(replyText) })
                     val modelTurn = ChatTurn(
@@ -419,7 +462,7 @@ class HinduAiAssistantViewModel : ViewModel() {
     }
 
     /**
-     * AI Content Creation Studio 4.0 — generates a complete structured editorial package
+     * AI Content Creation Studio 4.1 — generates a complete structured editorial package
      * (catalog metadata, video script, storyboard scenes, subtitles, narration cue, and quiz)
      * via Firebase AI Logic structured JSON output with mandatory human administrator approval.
      */
@@ -431,9 +474,10 @@ class HinduAiAssistantViewModel : ViewModel() {
         val cleanTopic = topic.trim()
         if (cleanTopic.isEmpty() || _adminDraftState.value is AdminDraftUiState.Loading) return
 
-        val limitError = usageTracker.checkAndRecordRequest(cleanTopic.length)
+        val activeModel = _selectedModel.value
+        val limitError = usageTracker.checkAndRecordRequest(cleanTopic.length, activeModel)
         if (limitError != null) {
-            _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, limitError)
+            _usageStats.value = usageTracker.snapshot(activeModel, limitError)
             _adminDraftState.value = AdminDraftUiState.Error(limitError)
             return
         }
@@ -449,7 +493,7 @@ class HinduAiAssistantViewModel : ViewModel() {
 
         val prompt = buildString {
             appendLine(grounding)
-            appendLine("Create a complete, respectful Murugan Bhakti 4.0 editorial production package for human administrator review.")
+            appendLine("Create a complete, respectful Murugan Bhakti 4.1 editorial production package for human administrator review.")
             appendLine("Content Type: ${contentType.label}")
             appendLine("Topic: $cleanTopic")
             appendLine("Language: ${language.displayName}")
@@ -471,16 +515,12 @@ class HinduAiAssistantViewModel : ViewModel() {
                     _adminDraftState.value = AdminDraftUiState.Error("Empty AI Studio draft response. Please try again.")
                     return@launch
                 }
-                usageTracker.recordResponseChars(rawJson.length)
-                _usageStats.value = usageTracker.snapshot(_selectedModel.value.label, null)
+                val (respTokens, respCostMicros) = usageTracker.recordResponseChars(rawJson.length, activeModel)
+                _usageStats.value = usageTracker.snapshot(activeModel, null)
+                cloudUsageRecorder?.invoke(activeModel.modelId, respTokens.toLong(), respCostMicros)
 
-                val cleanJson = rawJson
-                    .removePrefix("```json")
-                    .removePrefix("```")
-                    .removeSuffix("```")
-                    .trim()
-
-                val draft = parseStudioPackageJson(cleanJson, cleanTopic, contentType)
+                // Direct JSON parsing (responseSchema guarantees raw valid JSON without code fences)
+                val draft = parseStudioPackageJson(rawJson, cleanTopic, contentType)
                 _adminDraftState.value = AdminDraftUiState.Ready(draft)
             } catch (e: CancellationException) {
                 throw e

@@ -81,8 +81,10 @@ import com.example.auth.AuthScreen
 import com.example.auth.authStateFlow
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
+import com.example.billing.GooglePlayBillingManager
 import com.example.data.AppLanguage
 import com.example.data.MuruganFirestoreRepository
+import com.example.data.SubscriptionTier
 import com.example.data.UserDevotionalProfile
 import com.example.firebase.configureAppCheck
 import com.example.ui.components.SacredAudioVisualizer
@@ -109,6 +111,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private enum class MainDestination(
     val label: String,
@@ -218,6 +221,8 @@ private fun AuthenticatedMuruganApp(
 
     val profileState by mainViewModel.profileState.collectAsStateWithLifecycle()
     val entitlements by mainViewModel.entitlementsState.collectAsStateWithLifecycle()
+    val liveChannelStatuses by mainViewModel.liveChannelStatuses.collectAsStateWithLifecycle()
+    val aiDailyUsage by mainViewModel.aiDailyUsageState.collectAsStateWithLifecycle()
     val billingNotice by mainViewModel.billingNotice.collectAsStateWithLifecycle()
     val journalState by mainViewModel.journalState.collectAsStateWithLifecycle()
     val savedAnswersState by mainViewModel.savedAnswersState.collectAsStateWithLifecycle()
@@ -233,8 +238,28 @@ private fun AuthenticatedMuruganApp(
     val streamChecks by mainViewModel.streamChecks.collectAsStateWithLifecycle()
     val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
 
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val playBillingManager = remember(context) {
+        GooglePlayBillingManager(
+            context = context,
+            idTokenProvider = { Firebase.auth.currentUser?.getIdToken(false)?.await()?.token },
+            onStatusMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+        )
+    }
+    DisposableEffect(playBillingManager) {
+        playBillingManager.startConnection()
+        onDispose { playBillingManager.endConnection() }
+    }
+
     LaunchedEffect(aiKnowledgeSources) {
         aiViewModel.updateDynamicKnowledgeSources(aiKnowledgeSources)
+    }
+
+    LaunchedEffect(mainViewModel) {
+        aiViewModel.setCloudUsageRecorder { modelId, tokens, costMicros ->
+            mainViewModel.recordCloudAiUsage(modelId, tokens, costMicros)
+        }
     }
 
     var currentTab by remember { mutableStateOf(MainDestination.HOME) }
@@ -243,8 +268,6 @@ private fun AuthenticatedMuruganApp(
     var bhaktiInitialTab by remember { mutableStateOf(BhaktiSubTab.KAVASAM) }
     var showVirtualTemple by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
-
-    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
         statusBanner?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -464,7 +487,7 @@ private fun AuthenticatedMuruganApp(
                                 )
 
                                 MainDestination.LIVE -> LiveDarshanScreen(
-                                    channels = mainViewModel.mergedLiveChannels(publicContent),
+                                    channels = mainViewModel.mergedLiveChannels(publicContent, liveChannelStatuses),
                                     favoriteStreamIds = activeProfile.favoriteStreamIds,
                                     streamChecks = streamChecks,
                                     onToggleFavorite = mainViewModel::toggleFavoriteStream,
@@ -513,6 +536,8 @@ private fun AuthenticatedMuruganApp(
                                     profile = activeProfile,
                                     billingGateway = mainViewModel.billingGateway,
                                     serverEntitlements = entitlements,
+                                    aiDailyUsage = aiDailyUsage,
+                                    liveChannelStatuses = liveChannelStatuses,
                                     billingNotice = billingNotice,
                                     savedAnswersState = savedAnswersState,
                                     userSupportTickets = userSupportTickets,
@@ -532,9 +557,40 @@ private fun AuthenticatedMuruganApp(
                                             }
                                         }
                                     },
-                                    onUpdateSubscription = mainViewModel::updateSubscriptionTier,
-                                    onRestorePurchases = mainViewModel::restorePurchases,
-                                    onCancelSubscription = mainViewModel::cancelSubscription,
+                                    onUpdateSubscription = { targetTier ->
+                                        val activity = generateSequence(context) {
+                                            (it as? android.content.ContextWrapper)?.baseContext
+                                        }.filterIsInstance<android.app.Activity>().firstOrNull()
+                                        val launchedPlay = if (
+                                            activity != null &&
+                                            targetTier != SubscriptionTier.FREE &&
+                                            targetTier != SubscriptionTier.SANDBOX_PREMIUM
+                                        ) {
+                                            playBillingManager.launchPurchaseFlow(activity, targetTier)
+                                        } else {
+                                            false
+                                        }
+                                        if (!launchedPlay) {
+                                            mainViewModel.updateSubscriptionTier(targetTier)
+                                        }
+                                    },
+                                    onRestorePurchases = {
+                                        playBillingManager.restorePlayPurchases { _, msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                        mainViewModel.restorePurchases()
+                                    },
+                                    onCancelSubscription = {
+                                        val resolved = com.example.billing.EntitlementResolver.resolve(
+                                            serverEntitlements = entitlements,
+                                            clientProfileTierRaw = activeProfile.subscriptionTier
+                                        )
+                                        if (resolved.isProductionVerified) {
+                                            playBillingManager.openPlaySubscriptionManagement(context, resolved.activeProductId)
+                                        } else {
+                                            mainViewModel.cancelSubscription()
+                                        }
+                                    },
                                     onSimulatePaymentFailure = { mainViewModel.simulatePaymentFailure() },
                                     onSubmitSupportTicket = mainViewModel::submitSupportTicket,
                                     onResolveSupportTicket = mainViewModel::resolveSupportTicket,
@@ -542,6 +598,7 @@ private fun AuthenticatedMuruganApp(
                                     onDeleteKnowledgeSource = mainViewModel::deleteAiKnowledgeSource,
                                     onPublishAnnouncement = mainViewModel::publishAnnouncement,
                                     onDeleteAnnouncement = mainViewModel::deleteAnnouncement,
+                                    onVerifyLiveStream = mainViewModel::verifyAndUpsertLiveStream,
                                     onDeleteSavedAnswer = mainViewModel::deleteSavedAnswer,
                                     onPublishAdminContent = mainViewModel::publishAdminContent,
                                     onApproveAdminContent = mainViewModel::approveAdminContent,

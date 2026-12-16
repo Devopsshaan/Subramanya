@@ -25,12 +25,12 @@
         },
         "personalizationEnabled": { "type": "boolean", "description": "Whether personalized devotional recommendations are enabled" },
         "reducedMotionEnabled": { "type": "boolean", "description": "Whether reduced motion accessibility mode is active" },
-        "visitedTemples": { "type": "array", "description": "IDs of Arupadai Veedu temples explored (max 20)" },
-        "favoriteStreamIds": { "type": "array", "description": "IDs of favorited temple live darshan streams (max 30)" },
-        "subscribedAlertTempleIds": { "type": "array", "description": "IDs of temples subscribed for puja/festival alerts (max 30)" },
-        "bookmarkedVerseIds": { "type": "array", "description": "IDs of bookmarked classical scripture verses (max 50)" },
+        "visitedTemples": { "type": "array", "description": "IDs of temples explored (max 15, every element string 1..64)" },
+        "favoriteStreamIds": { "type": "array", "description": "IDs of favorited temple live darshan streams (max 20, every element string 1..64)" },
+        "subscribedAlertTempleIds": { "type": "array", "description": "IDs of temples subscribed for puja/festival alerts (max 20, every element string 1..64)" },
+        "bookmarkedVerseIds": { "type": "array", "description": "IDs of bookmarked classical scripture verses (max 25, every element string 1..64)" },
         "kavasamLastVerseIndex": { "type": "integer", "description": "Last read verse index in Kanda Sashti Kavasam" },
-        "watchedVideoIds": { "type": "array", "description": "IDs of devotional cinema videos watched (max 50)" },
+        "watchedVideoIds": { "type": "array", "description": "IDs of devotional cinema videos watched (max 25, every element string 1..64)" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
@@ -48,12 +48,47 @@
       "type": "object",
       "properties": {
         "planId": { "type": "string", "enum": ["FREE", "MONTHLY", "ANNUAL", "FAMILY", "LEARNING_PASS"] },
-        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED", "CANCELLED", "INACTIVE"] },
+        "productId": { "type": "string", "description": "Google Play SKU ID" },
+        "purchaseType": { "type": "string", "enum": ["SUBS", "INAPP"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "GRACE_PERIOD", "CANCELLED_UNTIL_EXPIRY", "ON_HOLD", "EXPIRED", "REVOKED", "INACTIVE"] },
         "provider": { "type": "string", "description": "Billing provider (GOOGLE_PLAY)" },
         "verifiedServerSide": { "type": "boolean" },
+        "autoRenewing": { "type": "boolean" },
+        "expiresAtMillis": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["planId", "status", "provider", "verifiedServerSide", "updatedAt"]
+    },
+    "AiDailyUsageRecord": {
+      "title": "AI Daily Usage & Cost Monitoring Record",
+      "description": "Per-user daily Gemini AI invocation count, estimated tokens, and estimated micro-USD cost.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dayKey": { "type": "string", "description": "UTC date YYYY-MM-DD" },
+        "requestCount": { "type": "integer" },
+        "estimatedTokens": { "type": "integer" },
+        "estimatedCostMicrosUsd": { "type": "integer" },
+        "lastModelId": { "type": "string", "enum": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dayKey", "requestCount", "estimatedTokens", "estimatedCostMicrosUsd", "lastModelId", "updatedAt"]
+    },
+    "LiveChannelStatusRecord": {
+      "title": "Verified Live Darshan Channel Status",
+      "description": "Server-discovered or admin-verified official temple YouTube Live/Upcoming/Offline status.",
+      "type": "object",
+      "properties": {
+        "templeName": { "type": "string" },
+        "youtubeChannelId": { "type": "string", "description": "Verified UC... 24-character YouTube channel ID or empty" },
+        "verifiedVideoId": { "type": "string", "description": "Verified 11-character YouTube video ID or empty" },
+        "status": { "type": "string", "enum": ["LIVE", "UPCOMING", "OFFLINE", "RECORDED", "SOURCE_UNAVAILABLE"] },
+        "scheduledStartNote": { "type": "string" },
+        "officialPortalUrl": { "type": "string" },
+        "verifiedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["templeName", "youtubeChannelId", "verifiedVideoId", "status", "scheduledStartNote", "officialPortalUrl", "verifiedBy", "updatedAt"]
     },
     "DevotionalJournalEntry": {
       "title": "Devotional Journal Entry",
@@ -142,7 +177,7 @@
         "topic": { "type": "string" },
         "primarySummary": { "type": "string" },
         "traditionalCommentary": { "type": "string" },
-        "keywords": { "type": "array" },
+        "keywords": { "type": "array", "description": "Up to 15 keywords, every element string 1..48 chars" },
         "verifiedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -217,7 +252,11 @@
     },
     "/users/{userId}/entitlements/{entitlementId}": {
       "schema": { "$ref": "#/entities/ServerSubscriptionEntitlement" },
-      "description": "Server-verified subscription entitlements (read-only to clients)."
+      "description": "Server-verified Google Play subscription entitlements (read-only to clients)."
+    },
+    "/users/{userId}/ai_usage/{dayKey}": {
+      "schema": { "$ref": "#/entities/AiDailyUsageRecord" },
+      "description": "Per-user daily Gemini AI invocation count, tokens, and estimated micro-USD cost."
     },
     "/users/{userId}/journal/{entryId}": {
       "schema": { "$ref": "#/entities/DevotionalJournalEntry" },
@@ -230,6 +269,10 @@
     "/users/{userId}/booking_requests/{requestId}": {
       "schema": { "$ref": "#/entities/SevaBookingRequest" },
       "description": "User-scoped Seva sankalpam drafts awaiting official temple portal completion."
+    },
+    "/live_channel_status/{channelId}": {
+      "schema": { "$ref": "#/entities/LiveChannelStatusRecord" },
+      "description": "Server-discovered or admin-verified official temple Live Darshan status."
     },
     "/published_content/{contentId}": {
       "schema": { "$ref": "#/entities/AdminPublishedContent" },

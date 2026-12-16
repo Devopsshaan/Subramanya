@@ -1139,7 +1139,7 @@ private fun HinduAiAssistantSection(
                 }
             }
             Text(
-                text = "Model: ${selectedModel.label} · Session ${usageStats.queriesUsed}/${usageStats.maxSessionQueries} queries · ~${usageStats.estimatedTokens} est. tokens",
+                text = "Model: ${selectedModel.modelId} · ${usageStats.queriesUsed}/${usageStats.maxSessionQueries} queries · ~${usageStats.estimatedTokens} tokens · ${usageStats.estimatedCostDisplay}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

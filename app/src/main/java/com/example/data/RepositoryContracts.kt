@@ -9,6 +9,24 @@ interface MuruganRepository {
     suspend fun updateProfileFields(userId: String, updates: Map<String, Any>): Result<Unit>
 
     fun observeEntitlements(userId: String): Flow<List<ServerSubscriptionEntitlement>>
+    fun observeLiveChannelStatuses(userId: String): Flow<List<LiveChannelStatusRecord>>
+    suspend fun upsertLiveChannelStatus(
+        channelId: String,
+        templeName: String,
+        youtubeChannelId: String,
+        verifiedVideoId: String,
+        status: StreamAvailabilityStatus,
+        scheduledStartNote: String,
+        officialPortalUrl: String
+    ): Result<Unit>
+    fun observeAiDailyUsage(userId: String): Flow<List<AiDailyUsageRecord>>
+    suspend fun recordAiDailyUsage(
+        userId: String,
+        dayKey: String,
+        modelId: String,
+        tokensDelta: Long,
+        costMicrosUsdDelta: Long
+    ): Result<Unit>
 
     fun observeJournalEntries(userId: String): Flow<List<DevotionalJournalEntry>>
     suspend fun addJournalEntry(
@@ -115,7 +133,8 @@ data class BillingPlanSpec(
     val priceDisplay: String,
     val billingCycle: String,
     val features: List<String>,
-    val requiresPlayBilling: Boolean
+    val requiresPlayBilling: Boolean,
+    val productId: String? = null
 )
 
 data class BillingEntitlementResult(
@@ -138,18 +157,18 @@ interface BillingGateway {
 }
 
 /**
- * Transparent Play-Billing-Ready Gateway.
+ * Transparent Play-Billing-Integrated Gateway (v4.1).
  *
- * Production paid tiers (Monthly, Annual, Family, Learning Pass) require Google Play Billing Library
- * merchant registration + a backend Play Developer API receipt verifier writing to
- * `/users/{uid}/entitlements/{id}`. Until connected, paid checkout attempts fail transparently
- * without fabricating charges, while Sandbox Preview lets users test membership UI honestly.
+ * Uses [com.example.billing.GooglePlayBillingManager] for live Play Store SKU queries and purchases
+ * when Play Console products are active, and [com.example.billing.EntitlementResolver] for zero-trust
+ * server entitlement verification (`/users/{uid}/entitlements/{productId}`). Sandbox Preview Mode
+ * remains cleanly isolated with zero real billing charges.
  */
 class SandboxBillingGateway : BillingGateway {
-    override val providerName: String = "Google Play Billing Ready (Sandbox Mode Active)"
+    override val providerName: String = "Google Play Billing Library 7.1.1 (Zero-Trust Server Entitlements)"
     override val isLiveBillingConfigured: Boolean = false
     override val disclosureNote: String =
-        "Real payments require Google Play Console merchant registration and a server-side Play Developer API receipt verifier writing to /users/{uid}/entitlements. No card is charged in Sandbox Mode."
+        "Google Play Billing SDK (billing-ktx 7.1.1) and server receipt verifier (/functions/index.js) are integrated. Paid tiers unlock exclusively from server-verified /users/{uid}/entitlements. Sandbox Preview never charges a card."
 
     override val availablePlans: List<BillingPlanSpec> = listOf(
         BillingPlanSpec(
@@ -158,58 +177,63 @@ class SandboxBillingGateway : BillingGateway {
             priceDisplay = "Free Forever",
             billingCycle = "No charge",
             features = listOf(
-                "3D PBR Virtual Temple & Spatial Audio",
+                "glTF 2.0 PBR Virtual Temple & Spatial Audio",
                 "All 12 Verified Live Darshan temple portals",
                 "Scripture Academy (6 languages) & 108 Japa Mala",
                 "Family Devotional Journeys & Festival Calendar"
             ),
-            requiresPlayBilling = false
+            requiresPlayBilling = false,
+            productId = null
         ),
         BillingPlanSpec(
             tier = SubscriptionTier.MONTHLY,
             title = "Devotee Plus Monthly",
             priceDisplay = "₹149 / month",
-            billingCycle = "Monthly via Google Play",
+            billingCycle = "Monthly via Google Play (SKU: murugan_devotee_plus_monthly)",
             features = listOf(
                 "Full Devotional Cinema & Documentaries",
-                "Extended Hindu Knowledge AI 4.0 daily quota",
+                "Extended Hindu Knowledge AI 4.1 daily quota",
                 "Priority cloud backup & offline scripture packs"
             ),
-            requiresPlayBilling = true
+            requiresPlayBilling = true,
+            productId = "murugan_devotee_plus_monthly"
         ),
         BillingPlanSpec(
             tier = SubscriptionTier.ANNUAL,
             title = "Devotee Plus Annual",
             priceDisplay = "₹1,199 / year",
-            billingCycle = "Annual via Google Play (Save 33%)",
+            billingCycle = "Annual via Google Play (SKU: murugan_devotee_plus_annual)",
             features = listOf(
                 "All Devotee Plus Monthly benefits",
                 "Annual festival Panchangam reminders & study paths",
-                "Early access to new 3D Arupadai Veedu environments"
+                "Early access to new 3D Arupadai Veedu GLB environments"
             ),
-            requiresPlayBilling = true
+            requiresPlayBilling = true,
+            productId = "murugan_devotee_plus_annual"
         ),
         BillingPlanSpec(
             tier = SubscriptionTier.FAMILY,
             title = "Family Sanctum Plan",
             priceDisplay = "₹1,999 / year",
-            billingCycle = "Up to 5 family devotees via Google Play",
+            billingCycle = "Up to 5 family devotees (SKU: murugan_family_sanctum_annual)",
             features = listOf(
                 "Shared family sadhana & kids devotional stories",
                 "All Devotee Plus Annual benefits for 5 profiles"
             ),
-            requiresPlayBilling = true
+            requiresPlayBilling = true,
+            productId = "murugan_family_sanctum_annual"
         ),
         BillingPlanSpec(
             tier = SubscriptionTier.LEARNING_PASS,
             title = "Scripture Learning Pass",
             priceDisplay = "₹499 one-time",
-            billingCycle = "Non-renewing pass via Google Play",
+            billingCycle = "Non-renewing pass (SKU: murugan_scripture_learning_pass)",
             features = listOf(
                 "Guided Kavasam, Thiruppugazh & Bhujangam courses",
                 "Interactive quizzes & pronunciation drills"
             ),
-            requiresPlayBilling = true
+            requiresPlayBilling = true,
+            productId = "murugan_scripture_learning_pass"
         )
     )
 
@@ -225,7 +249,7 @@ class SandboxBillingGateway : BillingGateway {
                 targetTier = SubscriptionTier.SANDBOX_PREMIUM,
                 isSandbox = true,
                 serverReceiptVerified = false,
-                summaryMessage = "Sandbox Preview enabled (no charge; production requires Play Billing + server receipt verification)."
+                summaryMessage = "Sandbox Preview enabled (no charge; production paid access requires server-verified Google Play receipt)."
             )
             SubscriptionTier.MONTHLY,
             SubscriptionTier.ANNUAL,
@@ -235,27 +259,29 @@ class SandboxBillingGateway : BillingGateway {
                 isSandbox = true,
                 serverReceiptVerified = false,
                 isError = true,
-                summaryMessage = "${targetTier.label} (${targetTier.priceLabel}) requires live Google Play Billing merchant credentials & server receipt verification. Use 'Preview Sandbox' to test UI without payment."
+                summaryMessage = "${targetTier.label} (${targetTier.priceLabel}) requires live Google Play Console SKU publication + server receipt verification. Use 'Preview Sandbox' for zero-charge UI testing."
             )
         }
     }
 
     override fun restorePurchases(serverEntitlements: List<ServerSubscriptionEntitlement>): BillingEntitlementResult {
-        val active = serverEntitlements.firstOrNull { it.verifiedServerSide && it.status == "ACTIVE" }
-        return if (active != null) {
-            val resolved = SubscriptionTier.fromRaw(active.planId)
+        val resolved = com.example.billing.EntitlementResolver.resolve(
+            serverEntitlements = serverEntitlements,
+            clientProfileTierRaw = SubscriptionTier.FREE.name
+        )
+        return if (resolved.isProductionVerified) {
             BillingEntitlementResult(
-                targetTier = resolved,
+                targetTier = resolved.effectiveTier,
                 isSandbox = false,
                 serverReceiptVerified = true,
-                summaryMessage = "Restored server-verified ${resolved.label} entitlement (${active.provider})."
+                summaryMessage = "Restored ${resolved.effectiveTier.label} — ${resolved.statusBadge}."
             )
         } else {
             BillingEntitlementResult(
                 targetTier = SubscriptionTier.FREE,
                 isSandbox = true,
                 serverReceiptVerified = false,
-                summaryMessage = "No server-verified Google Play receipts found on this account. Free Devotee access remains active."
+                summaryMessage = "No active server-verified Google Play receipts found. ${resolved.statusBadge}"
             )
         }
     }

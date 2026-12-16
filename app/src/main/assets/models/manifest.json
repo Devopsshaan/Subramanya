@@ -1,0 +1,52 @@
+{
+  "version": "4.1",
+  "format": "glTF 2.0 Binary (.glb)",
+  "assets": [
+    {
+      "file": "sanctum_vel_murti.glb",
+      "bytes": 410200,
+      "triangles": 8040,
+      "nodes": [
+        "SanctumVelMain",
+        "ShanmukhaFlames"
+      ]
+    },
+    {
+      "file": "brass_kuthuvilakku.glb",
+      "bytes": 112860,
+      "triangles": 1912,
+      "nodes": [
+        "KuthuvilakkuBody",
+        "KuthuvilakkuFlames"
+      ]
+    },
+    {
+      "file": "temple_doors_bell.glb",
+      "bytes": 299476,
+      "triangles": 4280,
+      "nodes": [
+        "LeftDoorLeaf",
+        "RightDoorLeaf",
+        "TempleBell"
+      ]
+    },
+    {
+      "file": "carved_pillar.glb",
+      "bytes": 161200,
+      "triangles": 824,
+      "nodes": [
+        "CarvedMandapamPillar"
+      ]
+    },
+    {
+      "file": "rajagopuram.glb",
+      "bytes": 482152,
+      "triangles": 8936,
+      "nodes": [
+        "DravidianRajagopuram"
+      ]
+    }
+  ],
+  "totalTriangles": 23992,
+  "totalBytes": 1465888
+}

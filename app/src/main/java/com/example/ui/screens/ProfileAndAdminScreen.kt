@@ -69,15 +69,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.billing.EntitlementResolver
 import com.example.data.AdminAnnouncement
 import com.example.data.AdminAuditLog
 import com.example.data.AdminContentType
 import com.example.data.AdminPublishedContent
+import com.example.data.AiDailyUsageRecord
 import com.example.data.AiKnowledgeSource
 import com.example.data.AppLanguage
 import com.example.data.BillingGateway
+import com.example.data.LiveChannelStatusRecord
+import com.example.data.MuruganCatalog
 import com.example.data.SavedAiAnswer
 import com.example.data.ServerSubscriptionEntitlement
+import com.example.data.StreamAvailabilityStatus
 import com.example.data.SubscriptionTier
 import com.example.data.SupportTicket
 import com.example.data.UserDevotionalProfile
@@ -103,6 +108,8 @@ fun ProfileScreen(
     profile: UserDevotionalProfile,
     billingGateway: BillingGateway,
     serverEntitlements: List<ServerSubscriptionEntitlement> = emptyList(),
+    aiDailyUsage: List<AiDailyUsageRecord> = emptyList(),
+    liveChannelStatuses: List<LiveChannelStatusRecord> = emptyList(),
     billingNotice: String? = null,
     savedAnswersState: DataUiState<List<SavedAiAnswer>>,
     userSupportTickets: List<SupportTicket> = emptyList(),
@@ -126,6 +133,7 @@ fun ProfileScreen(
     onDeleteKnowledgeSource: (AiKnowledgeSource) -> Unit = {},
     onPublishAnnouncement: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteAnnouncement: (AdminAnnouncement) -> Unit = {},
+    onVerifyLiveStream: (String, String, String, String, StreamAvailabilityStatus, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteSavedAnswer: (String) -> Unit,
     onPublishAdminContent: (
         AdminContentType,
@@ -158,6 +166,7 @@ fun ProfileScreen(
             aiKnowledgeSources = aiKnowledgeSources,
             allSupportTickets = allSupportTickets,
             announcements = announcements,
+            liveChannelStatuses = liveChannelStatuses,
             aiViewModel = aiViewModel,
             onBack = { showAdminStudio = false },
             onPublish = onPublishAdminContent,
@@ -168,15 +177,19 @@ fun ProfileScreen(
             onDeleteKnowledgeSource = onDeleteKnowledgeSource,
             onPublishAnnouncement = onPublishAnnouncement,
             onDeleteAnnouncement = onDeleteAnnouncement,
-            onResolveSupportTicket = onResolveSupportTicket
+            onResolveSupportTicket = onResolveSupportTicket,
+            onVerifyLiveStream = onVerifyLiveStream
         )
         return
     }
 
     val currentLang = AppLanguage.fromRaw(profile.preferredLanguage)
-    val verifiedActive = serverEntitlements.firstOrNull { it.verifiedServerSide && it.status == "ACTIVE" }
-    val tier = verifiedActive?.let { SubscriptionTier.fromRaw(it.planId) }
-        ?: SubscriptionTier.fromRaw(profile.subscriptionTier)
+    val resolvedEntitlement = EntitlementResolver.resolve(
+        serverEntitlements = serverEntitlements,
+        clientProfileTierRaw = profile.subscriptionTier
+    )
+    val tier = resolvedEntitlement.effectiveTier
+    val aiSessionUsage by aiViewModel.usageStats.collectAsState()
 
     LazyColumn(
         modifier = Modifier
@@ -372,10 +385,17 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Current Entitlement: ${tier.label} (${if (verifiedActive != null) "Server Receipt Verified" else "Sandbox / Free"})",
+                        text = "Current Entitlement: ${tier.label} · ${resolvedEntitlement.statusBadge}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (tier != SubscriptionTier.FREE) PeacockLight else AntiqueGold
+                        color = if (resolvedEntitlement.isProductionVerified) PeacockLight else AntiqueGold
                     )
+                    if (resolvedEntitlement.activeProductId != null) {
+                        Text(
+                            text = "Verified Play SKU: ${resolvedEntitlement.activeProductId}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     if (billingNotice != null) {
                         Surface(
@@ -392,7 +412,7 @@ fun ProfileScreen(
                         }
                     }
 
-                    // All 5 Transparent Plan Tiers
+                    // All 5 Transparent Plan Tiers with Play Store SKU separation
                     billingGateway.availablePlans.forEach { plan ->
                         val isCurrent = tier == plan.tier
                         Surface(
@@ -415,7 +435,11 @@ fun ProfileScreen(
                                     Text(plan.title, style = MaterialTheme.typography.titleSmall, color = BrightGold)
                                     Text(plan.priceDisplay, style = MaterialTheme.typography.labelMedium, color = PeacockLight)
                                 }
-                                Text(plan.billingCycle, style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                                Text(
+                                    text = if (!plan.productId.isNullOrBlank()) "${plan.billingCycle} · Play SKU: ${plan.productId}" else plan.billingCycle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AntiqueGold
+                                )
                                 plan.features.forEach { feat ->
                                     Text("• $feat", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -426,7 +450,7 @@ fun ProfileScreen(
                                         border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.55f)),
                                         modifier = Modifier.height(48.dp)
                                     ) {
-                                        Text("Select ${plan.title}", color = BrightGold, style = MaterialTheme.typography.labelMedium)
+                                        Text("Subscribe via Google Play", color = BrightGold, style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
@@ -454,7 +478,10 @@ fun ProfileScreen(
                                     .height(48.dp)
                                     .testTag("sandbox_cancel_button")
                             ) {
-                                Text("Cancel / Free", color = BrightGold)
+                                Text(
+                                    if (resolvedEntitlement.isProductionVerified) "Manage in Play" else "Exit Sandbox / Free",
+                                    color = BrightGold
+                                )
                             }
                         }
 
@@ -479,6 +506,42 @@ fun ProfileScreen(
                     ) {
                         Text("Test Payment Declined Recovery", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                     }
+                }
+            }
+        }
+
+        // Cloud AI Usage & Cost Monitoring Card
+        item {
+            val totalCloudRequests = aiDailyUsage.sumOf { it.requestCount }
+            val totalCloudTokens = aiDailyUsage.sumOf { it.estimatedTokens }
+            val totalCloudCostUsd = aiDailyUsage.sumOf { it.estimatedCostMicrosUsd } / 1_000_000.0
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MidnightElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, PeacockLight.copy(alpha = 0.3f), MaterialTheme.shapes.large)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = PeacockLight, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("AI Usage & Cost Telemetry", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    }
+                    Text(
+                        text = "Session: ${aiSessionUsage.queriesUsed}/${aiSessionUsage.maxSessionQueries} queries · ~${aiSessionUsage.estimatedTokens} tokens · ${aiSessionUsage.estimatedCostDisplay}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isGuestMode) {
+                            "Sign in with Google to persist daily AI usage telemetry under /users/{uid}/ai_usage."
+                        } else {
+                            "Cloud Ledger (${aiDailyUsage.size} days): $totalCloudRequests requests · ~$totalCloudTokens tokens · ~$${String.format(java.util.Locale.US, "%.4f", totalCloudCostUsd)} est. USD"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -796,6 +859,7 @@ private fun AdminStudioScreen(
     aiKnowledgeSources: List<AiKnowledgeSource>,
     allSupportTickets: List<SupportTicket>,
     announcements: List<AdminAnnouncement>,
+    liveChannelStatuses: List<LiveChannelStatusRecord>,
     aiViewModel: HinduAiAssistantViewModel,
     onBack: () -> Unit,
     onPublish: (
@@ -817,7 +881,8 @@ private fun AdminStudioScreen(
     onDeleteKnowledgeSource: (AiKnowledgeSource) -> Unit,
     onPublishAnnouncement: (String, String, String) -> Unit,
     onDeleteAnnouncement: (AdminAnnouncement) -> Unit,
-    onResolveSupportTicket: (SupportTicket, String, String) -> Unit
+    onResolveSupportTicket: (SupportTicket, String, String) -> Unit,
+    onVerifyLiveStream: (String, String, String, String, StreamAvailabilityStatus, String, String) -> Unit
 ) {
     BackHandler { onBack() }
 
@@ -834,6 +899,16 @@ private fun AdminStudioScreen(
     var mediaUrl by remember { mutableStateOf("https://") }
     var publishImmediately by remember { mutableStateOf(true) }
     var aiAssistedFlag by remember { mutableStateOf(false) }
+
+    // Live Stream Verification Workflow state
+    val defaultTempleStream = MuruganCatalog.liveDarshanChannels.first()
+    var verifyChannelId by remember { mutableStateOf(defaultTempleStream.id) }
+    var verifyTempleName by remember { mutableStateOf(defaultTempleStream.templeName) }
+    var verifyYoutubeChannelId by remember { mutableStateOf(defaultTempleStream.channelId.orEmpty()) }
+    var verifyVideoIdOrUrl by remember { mutableStateOf("") }
+    var verifyStatus by remember { mutableStateOf(StreamAvailabilityStatus.OFFLINE) }
+    var verifyScheduleNote by remember { mutableStateOf(defaultTempleStream.dailySchedule) }
+    var verifyPortalUrl by remember { mutableStateOf(defaultTempleStream.officialWebsiteUrl) }
 
     // RAG Knowledge composer state
     var ragScripture by remember { mutableStateOf("") }
@@ -1144,6 +1219,123 @@ private fun AdminStudioScreen(
             }
 
             AdminStudioTab.QUEUE -> {
+                // Admin Live Darshan Stream Verification Workflow (/live_channel_status/{channelId})
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MidnightElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, PeacockLight.copy(alpha = 0.45f), MaterialTheme.shapes.large)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Official Live Darshan Verification Workflow", style = MaterialTheme.typography.titleSmall, color = BrightGold)
+                            Text(
+                                text = "Verify official temple YouTube channel IDs (UC...), set LIVE/UPCOMING/OFFLINE/SOURCE_UNAVAILABLE state, and attach an 11-char verified YouTube video ID. LIVE without a valid video ID is automatically downgraded to SOURCE_UNAVAILABLE.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MuruganCatalog.liveDarshanChannels.forEach { ch ->
+                                    FilterChip(
+                                        selected = verifyChannelId == ch.id,
+                                        onClick = {
+                                            verifyChannelId = ch.id
+                                            verifyTempleName = ch.templeName
+                                            verifyYoutubeChannelId = ch.channelId.orEmpty()
+                                            verifyScheduleNote = ch.dailySchedule
+                                            verifyPortalUrl = ch.officialWebsiteUrl
+                                            val existing = liveChannelStatuses.firstOrNull { it.id == ch.id }
+                                            verifyVideoIdOrUrl = existing?.verifiedVideoId.orEmpty()
+                                            verifyStatus = existing?.let {
+                                                StreamAvailabilityStatus.entries.firstOrNull { e -> e.name == it.status }
+                                            } ?: ch.status
+                                        },
+                                        label = { Text(ch.templeName.substringBefore(" "), style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Selected: $verifyTempleName ($verifyChannelId)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PeacockLight
+                            )
+                            OutlinedTextField(
+                                value = verifyYoutubeChannelId,
+                                onValueChange = { verifyYoutubeChannelId = it },
+                                label = { Text("Official YouTube Channel ID (UC... 24 chars)") },
+                                singleLine = true,
+                                colors = templeTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = verifyVideoIdOrUrl,
+                                onValueChange = { verifyVideoIdOrUrl = it },
+                                label = { Text("Verified YouTube Video ID or Watch URL (required for LIVE)") },
+                                singleLine = true,
+                                colors = templeTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                StreamAvailabilityStatus.entries.forEach { st ->
+                                    FilterChip(
+                                        selected = verifyStatus == st,
+                                        onClick = { verifyStatus = st },
+                                        label = { Text(st.badgeText, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = verifyScheduleNote,
+                                onValueChange = { verifyScheduleNote = it },
+                                label = { Text("Verified Schedule / Broadcast Note") },
+                                singleLine = true,
+                                colors = templeTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onVerifyLiveStream(
+                                        verifyChannelId,
+                                        verifyTempleName,
+                                        verifyYoutubeChannelId,
+                                        verifyVideoIdOrUrl,
+                                        verifyStatus,
+                                        verifyScheduleNote,
+                                        verifyPortalUrl
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PeacockEmerald, contentColor = BrightGold),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_verify_stream_button")
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save Verified Live Status")
+                            }
+                            if (liveChannelStatuses.isNotEmpty()) {
+                                liveChannelStatuses.take(6).forEach { rec ->
+                                    Text(
+                                        text = "• ${rec.templeName}: ${rec.status}" +
+                                            if (rec.verifiedVideoId.isNotBlank()) " (Video: ${rec.verifiedVideoId})" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AntiqueGold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Text("Approval Queue & Managed Catalog (${itemsList.size})", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                 }

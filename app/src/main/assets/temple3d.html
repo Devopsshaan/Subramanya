@@ -2,514 +2,305 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>Murugan Bhakti 4.0 — Physically Based 3D Virtual Temple</title>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<title>Murugan Bhakti 4.1 — glTF 2.0 PBR Virtual Temple</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #080e1c; }
-  #glCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #070C18; touch-action: none; font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud {
+    position: fixed; bottom: 134px; left: 50%; transform: translateX(-50%);
+    padding: 5px 12px; border-radius: 16px;
+    background: rgba(8, 14, 28, 0.78); border: 1px solid rgba(212, 175, 55, 0.35);
+    color: #F4D57E; font-size: 11px; letter-spacing: 0.3px;
+    pointer-events: none; transition: opacity 0.6s ease; white-space: nowrap;
+  }
 </style>
 </head>
 <body>
-<canvas id="glCanvas"></canvas>
-
+<canvas id="glcanvas"></canvas>
+<div id="hud">Streaming glTF 2.0 PBR Assets (0/5)...</div>
 <script>
-(function() {
-  const canvas = document.getElementById('glCanvas');
+(function () {
+  'use strict';
 
-  // --- Zones, Environments, Lighting & GPU Quality Presets ---
-  const ZONES = [
-    { id: 0, name: "Rajagopuram", x: 0.0, z: 22.5, y: 3.1, yaw: 0.0, pitch: 0.17 },
-    { id: 1, name: "Mandapam",    x: 0.0, z: 10.2, y: 2.25, yaw: 0.0, pitch: 0.04 },
-    { id: 2, name: "Prakaram",    x: 0.0, z: 3.8,  y: 2.10, yaw: 0.04, pitch: 0.02 },
-    { id: 3, name: "Sanctum Vel", x: 0.0, z: -0.9, y: 2.02, yaw: 0.0, pitch: 0.04 },
-    { id: 4, name: "Theppakulam", x: 0.0, z: -8.6, y: 2.75, yaw: Math.PI, pitch: -0.11 }
-  ];
-
-  const ENVIRONMENTS = {
-    MANDAPAM:    { label: "Dravidian Mandapam", horizonTint: [0.0, 0.0, 0.0], seaScale: 0.0, mistDensity: 0.017, hillBoost: 0.0 },
-    PALANI:      { label: "Palani Hilltop",     horizonTint: [0.09, 0.06, 0.08], seaScale: 0.0, mistDensity: 0.022, hillBoost: 1.0 },
-    TIRUCHENDUR: { label: "Tiruchendur Seashore", horizonTint: [0.0, 0.06, 0.14], seaScale: 1.0, mistDensity: 0.015, hillBoost: 0.0 }
-  };
-
-  const LIGHTING_PRESETS = {
-    DAWN:  { skyTop: [0.17, 0.16, 0.36], skyBot: [0.90, 0.48, 0.25], fog: [0.27, 0.19, 0.24], sunColor: [1.0, 0.78, 0.48], sunDir: [0.65, 0.38, 0.45], ambient: 0.56, godRay: 0.42 },
-    NOON:  { skyTop: [0.11, 0.34, 0.68], skyBot: [0.76, 0.83, 0.88], fog: [0.34, 0.42, 0.50], sunColor: [1.0, 0.96, 0.88], sunDir: [0.22, 0.92, 0.32], ambient: 0.78, godRay: 0.34 },
-    DUSK:  { skyTop: [0.06, 0.10, 0.25], skyBot: [0.54, 0.18, 0.20], fog: [0.12, 0.10, 0.18], sunColor: [1.0, 0.64, 0.26], sunDir: [-0.58, 0.34, 0.42], ambient: 0.42, godRay: 0.48 },
-    NIGHT: { skyTop: [0.02, 0.04, 0.12], skyBot: [0.11, 0.08, 0.18], fog: [0.05, 0.06, 0.12], sunColor: [0.62, 0.70, 0.95], sunDir: [-0.25, 0.72, -0.38], ambient: 0.26, godRay: 0.18 }
-  };
-
-  const QUALITY_PRESETS = {
-    LOW:    { maxDpr: 1.0, particleScale: 0.40, volumetric: false, birds: false },
-    MEDIUM: { maxDpr: 1.5, particleScale: 0.75, volumetric: true,  birds: true  },
-    HIGH:   { maxDpr: 2.0, particleScale: 1.00, volumetric: true,  birds: true  }
-  };
-
-  const state = {
-    zoneIndex: 3,
-    camX: 0.0, camY: 2.02, camZ: -0.9,
-    targetX: 0.0, targetY: 2.02, targetZ: -0.9,
-    yaw: 0.0, pitch: 0.04,
-    targetYaw: 0.0, targetPitch: 0.04,
-    fov: 56, targetFov: 56,
-    lampsLit: 8,
-    maxLamps: 18,
-    bellSwing: 0,
-    bellVel: 0,
-    doorsOpen: true,
-    doorAngle: 1.32,
-    targetDoorAngle: 1.32,
-    lighting: 'DUSK',
-    curSkyTop: [0.06, 0.10, 0.25],
-    curSkyBot: [0.54, 0.18, 0.20],
-    curFog:    [0.12, 0.10, 0.18],
-    curSunCol: [1.0, 0.64, 0.26],
-    curSunDir: [-0.58, 0.34, 0.42],
-    curAmbient: 0.42,
-    curGodRay: 0.48,
-    environment: 'MANDAPAM',
-    deityMode: 'SHANMUKHA',
-    quality: 'MEDIUM',
-    reducedMotion: false,
-    petals: [],
-    incense: [],
-    birds: [],
-    time: 0
-  };
-
-  for (let i = 0; i < 48; i++) {
-    state.incense.push({
-      x: (i % 2 === 0 ? -0.95 : 0.95) + (Math.random() - 0.5) * 0.45,
-      y: 0.7 + Math.random() * 4.2,
-      z: -4.45 + (Math.random() - 0.5) * 0.65,
-      speed: 0.24 + Math.random() * 0.24,
-      phase: Math.random() * 6.28,
-      scale: 0.10 + Math.random() * 0.16
-    });
-  }
-  for (let b = 0; b < 6; b++) {
-    state.birds.push({
-      radius: 11.5 + b * 2.3,
-      height: 11.0 + b * 1.35,
-      speed: 0.16 + b * 0.032,
-      phase: b * 1.1
-    });
-  }
-
-  // --- Public Bridge Called From Kotlin ---
-  window.templeApi = {
-    setZone: function(idx) {
-      const z = ZONES[Math.max(0, Math.min(ZONES.length - 1, idx))];
-      state.zoneIndex = z.id;
-      state.targetX = z.x;
-      state.targetZ = z.z;
-      state.targetY = z.y;
-      state.targetYaw = z.yaw;
-      state.targetPitch = z.pitch;
-      if (z.id === 3) {
-        state.doorsOpen = true;
-        state.targetDoorAngle = 1.34;
-      }
-    },
-    ringBell: function() {
-      state.bellVel = 6.6;
-    },
-    lightDiya: function() {
-      state.lampsLit = state.lampsLit >= state.maxLamps ? 6 : state.lampsLit + 2;
-    },
-    offerFlowers: function() {
-      const count = state.quality === 'LOW' ? 24 : 58;
-      for (let i = 0; i < count; i++) {
-        state.petals.push({
-          x: (Math.random() - 0.5) * 2.6,
-          y: 3.6 + Math.random() * 2.8,
-          z: -4.95 + (Math.random() - 0.5) * 2.0,
-          vx: (Math.random() - 0.5) * 0.42,
-          vy: -0.52 - Math.random() * 0.44,
-          vz: (Math.random() - 0.5) * 0.42,
-          kind: i % 3,
-          life: 1.0
-        });
-      }
-    },
-    setLighting: function(mode) {
-      if (LIGHTING_PRESETS[mode]) state.lighting = mode;
-    },
-    setEnvironment: function(env) {
-      if (ENVIRONMENTS[env]) state.environment = env;
-    },
-    toggleDoors: function() {
-      state.doorsOpen = !state.doorsOpen;
-      state.targetDoorAngle = state.doorsOpen ? 1.34 : 0.0;
-    },
-    setDeityMode: function(mode) {
-      if (mode === 'VEL' || mode === 'SHANMUKHA') state.deityMode = mode;
-    },
-    setQuality: function(q) {
-      const normalized = q === 'ECO' ? 'LOW' : (q === 'BALANCED' ? 'MEDIUM' : (q === 'ULTRA' ? 'HIGH' : q));
-      if (QUALITY_PRESETS[normalized]) state.quality = normalized;
-    },
-    setReducedMotion: function(flag) {
-      state.reducedMotion = !!flag;
-    },
-    stepForward: function(delta) {
-      const dirX = -Math.sin(state.targetYaw);
-      const dirZ = -Math.cos(state.targetYaw);
-      state.targetX = Math.max(-5.0, Math.min(5.0, state.targetX + dirX * delta));
-      state.targetZ = Math.max(-11.2, Math.min(24.0, state.targetZ + dirZ * delta));
-    },
-    strafe: function(delta) {
-      const rightX = Math.cos(state.targetYaw);
-      const rightZ = -Math.sin(state.targetYaw);
-      state.targetX = Math.max(-5.0, Math.min(5.0, state.targetX + rightX * delta));
-      state.targetZ = Math.max(-11.2, Math.min(24.0, state.targetZ + rightZ * delta));
-    },
-    zoom: function(delta) {
-      state.targetFov = Math.max(30, Math.min(76, state.targetFov + delta));
-    }
-  };
-
-  // --- Touch & Pointer Controls ---
-  let isDragging = false, lastX = 0, lastY = 0, pinchDist = 0;
-  canvas.addEventListener('pointerdown', function(e) {
-    isDragging = true; lastX = e.clientX; lastY = e.clientY;
+  const canvas = document.getElementById('glcanvas');
+  const hud = document.getElementById('hud');
+  const gl = canvas.getContext('webgl', {
+    antialias: true,
+    alpha: false,
+    depth: true,
+    powerPreference: 'high-performance'
   });
-  window.addEventListener('pointerup', function() { isDragging = false; });
-  window.addEventListener('pointercancel', function() { isDragging = false; });
-  canvas.addEventListener('pointermove', function(e) {
-    if (!isDragging) return;
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
-    lastX = e.clientX; lastY = e.clientY;
-    state.targetYaw -= dx * 0.0052;
-    state.targetPitch = Math.max(-0.46, Math.min(0.60, state.targetPitch + dy * 0.0040));
-  });
-  canvas.addEventListener('touchstart', function(e) {
-    if (e.touches.length === 2) {
-      isDragging = false;
-      pinchDist = Math.hypot(
-        e.touches[0].clientX - e.touches[1].clientX,
-        e.touches[0].clientY - e.touches[1].clientY
-      );
-    }
-  }, { passive: true });
-  canvas.addEventListener('touchmove', function(e) {
-    if (e.touches.length === 2) {
-      const d = Math.hypot(
-        e.touches[0].clientX - e.touches[1].clientX,
-        e.touches[0].clientY - e.touches[1].clientY
-      );
-      state.targetFov = Math.max(30, Math.min(76, state.targetFov + (pinchDist - d) * 0.08));
-      pinchDist = d;
-    }
-  }, { passive: true });
 
-  // --- WebGL 1 Context Initialization ---
-  const gl = canvas.getContext('webgl', { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' })
-          || canvas.getContext('experimental-webgl', { antialias: true, alpha: false, depth: true });
   if (!gl) {
-    startCanvas2DFallback();
+    hud.textContent = 'WebGL unavailable — switch to 2D High-Res Mode';
+    if (window.AndroidTempleBridge && window.AndroidTempleBridge.onWebGLUnavailable) {
+      window.AndroidTempleBridge.onWebGLUnavailable('WebGL context could not be created');
+    }
     return;
   }
 
-  // --- Procedural 512x512 PBR Texture Atlas (Albedo + Normal + Roughness/AO) ---
-  function createProceduralPBRTextures() {
-    const size = 512;
-    const half = 256;
-    const albedoC = document.createElement('canvas');
-    albedoC.width = size; albedoC.height = size;
-    const aCtx = albedoC.getContext('2d');
+  gl.getExtension('OES_element_index_uint');
 
-    const heightBuf = new Float32Array(size * size);
-    const roughData = new Uint8Array(size * size * 4);
-    const normData  = new Uint8Array(size * size * 4);
-
-    function hash2(x, y) {
-      const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-      return s - Math.floor(s);
+  canvas.addEventListener('webglcontextlost', function (ev) {
+    ev.preventDefault();
+    hud.style.opacity = '1';
+    hud.textContent = 'GPU context lost — falling back cleanly';
+    if (window.AndroidTempleBridge && window.AndroidTempleBridge.onWebGLUnavailable) {
+      window.AndroidTempleBridge.onWebGLUnavailable('WebGL context lost');
     }
+  });
 
-    // Quadrant 0 (0..255, 0..255): Carved Dravidian Granite Ashlar
-    aCtx.fillStyle = '#736a64';
-    aCtx.fillRect(0, 0, half, half);
-    for (let y = 0; y < half; y += 32) {
-      const offset = ((y / 32) % 2) * 32;
-      for (let x = -32; x < half; x += 64) {
-        const shade = 104 + Math.floor(hash2(x + 13, y + 7) * 28);
-        aCtx.fillStyle = 'rgb(' + (shade + 8) + ',' + (shade + 1) + ',' + (shade - 4) + ')';
-        aCtx.fillRect(Math.max(0, x + offset + 2), y + 2, 60, 28);
-      }
-    }
+  // -------------------------------------------------------------------------
+  // 1. State, Zones, Environments, Lighting & GPU Quality Tiers
+  // -------------------------------------------------------------------------
+  const ZONES = {
+    0: { x: 0.0, y: 4.8, z: 36.0, tx: 0.0, ty: 7.5, tz: 18.0 },   // Rajagopuram
+    1: { x: 0.0, y: 3.6, z: 12.0, tx: 0.0, ty: 3.1, tz: -6.0 },   // Mandapam
+    2: { x: -11.5, y: 3.2, z: 3.0, tx: 0.0, ty: 2.8, tz: -8.5 },  // Prakaram
+    3: { x: 0.0, y: 3.2, z: -2.2, tx: 0.0, ty: 3.4, tz: -12.0 },  // Sanctum Vel
+    4: { x: 14.5, y: 5.0, z: 14.0, tx: 6.5, ty: 1.5, tz: 2.0 }    // Theppakulam
+  };
 
-    // Quadrant 1 (256..511, 0..255): Hammered Antique Temple Brass / Gold
-    aCtx.fillStyle = '#d9b152';
-    aCtx.fillRect(half, 0, half, half);
-    for (let y = 0; y < half; y += 4) {
-      const b = 196 + Math.floor(Math.sin(y * 0.25) * 18 + hash2(y, 3) * 14);
-      aCtx.fillStyle = 'rgb(' + Math.min(255, b + 20) + ',' + Math.min(240, b - 18) + ',' + Math.max(40, b - 110) + ')';
-      aCtx.fillRect(half, y, half, 4);
-    }
-    aCtx.strokeStyle = 'rgba(110,72,20,0.45)';
-    aCtx.lineWidth = 3;
-    for (let y = 16; y < half; y += 32) {
-      aCtx.beginPath(); aCtx.moveTo(half, y); aCtx.lineTo(size, y); aCtx.stroke();
-    }
+  const LIGHTING = {
+    DAWN:  { skyTop: [0.18, 0.22, 0.44], skyHor: [0.95, 0.56, 0.34], sunDir: [0.65, 0.35, 0.60], sunCol: [1.35, 0.88, 0.56], amb: 0.38, fog: [0.58, 0.40, 0.34], fogD: 0.011, diya: 1.15 },
+    NOON:  { skyTop: [0.16, 0.46, 0.82], skyHor: [0.76, 0.87, 0.96], sunDir: [0.22, 0.92, 0.30], sunCol: [1.55, 1.48, 1.34], amb: 0.52, fog: [0.70, 0.78, 0.86], fogD: 0.008, diya: 0.70 },
+    DUSK:  { skyTop: [0.06, 0.09, 0.24], skyHor: [0.78, 0.34, 0.22], sunDir: [-0.62, 0.32, 0.68], sunCol: [1.30, 0.68, 0.38], amb: 0.30, fog: [0.26, 0.16, 0.20], fogD: 0.013, diya: 1.45 },
+    NIGHT: { skyTop: [0.02, 0.04, 0.11], skyHor: [0.07, 0.11, 0.22], sunDir: [-0.30, 0.72, 0.62], sunCol: [0.42, 0.52, 0.78], amb: 0.20, fog: [0.05, 0.08, 0.16], fogD: 0.014, diya: 1.85 }
+  };
 
-    // Quadrant 2 (0..255, 256..511): Polished Dark Granite Temple Courtyard Floor
-    aCtx.fillStyle = '#333642';
-    aCtx.fillRect(0, half, half, half);
-    for (let y = half; y < size; y += 64) {
-      for (let x = 0; x < half; x += 64) {
-        const v = 46 + Math.floor(hash2(x, y) * 14);
-        aCtx.fillStyle = 'rgb(' + v + ',' + (v + 3) + ',' + (v + 12) + ')';
-        aCtx.fillRect(x + 2, y + 2, 60, 60);
-      }
-    }
+  const QUALITY = {
+    LOW:    { dpr: 1.0, maxPillars: 8,  maxLamps: 4, maxLights: 2, particles: 45 },
+    MEDIUM: { dpr: 1.5, maxPillars: 12, maxLamps: 6, maxLights: 4, particles: 95 },
+    HIGH:   { dpr: 2.0, maxPillars: 16, maxLamps: 8, maxLights: 6, particles: 160 }
+  };
 
-    // Quadrant 3 (256..511, 256..511): Carved Temple Teak & Lotus Relief
-    aCtx.fillStyle = '#5c3322';
-    aCtx.fillRect(half, half, half, half);
-    for (let y = half; y < size; y += 16) {
-      const w = 78 + Math.floor(hash2(5, y) * 26);
-      aCtx.fillStyle = 'rgb(' + (w + 18) + ',' + Math.floor(w * 0.56) + ',' + Math.floor(w * 0.36) + ')';
-      aCtx.fillRect(half, y, half, 14);
-    }
-    aCtx.strokeStyle = 'rgba(218,176,82,0.55)';
-    aCtx.lineWidth = 2;
-    for (let cy = half + 32; cy < size; cy += 64) {
-      for (let cx = half + 32; cx < size; cx += 64) {
-        aCtx.beginPath(); aCtx.arc(cx, cy, 18, 0, Math.PI * 2); aCtx.stroke();
-      }
-    }
+  const state = {
+    zone: 3,
+    environment: 'MANDAPAM',
+    lightingKey: 'DUSK',
+    qualityKey: 'MEDIUM',
+    deityMode: 'SHANMUKHA',
+    reducedMotion: false,
+    doorsOpen: true,
+    doorAngle: 1.30,
+    targetDoorAngle: 1.30,
+    bellAngle: 0.0,
+    bellVel: 0.0,
+    lampsLit: 8,
+    camX: 0.0, camY: 3.2, camZ: -2.2,
+    tgtX: 0.0, tgtY: 3.4, tgtZ: -12.0,
+    goalCamX: 0.0, goalCamY: 3.2, goalCamZ: -2.2,
+    goalTgtX: 0.0, goalTgtY: 3.4, goalTgtZ: -12.0,
+    yawOffset: 0.0,
+    pitchOffset: 0.0,
+    zoomOffset: 0.0,
+    curLight: JSON.parse(JSON.stringify(LIGHTING.DUSK)),
+    loadedAssets: {},
+    loadedCount: 0,
+    totalAssets: 5,
+    totalUniqueTris: 0,
+    totalTextures: 0
+  };
 
-    // Compute per-pixel heightfield, AO & Roughness
-    const imgPixels = aCtx.getImageData(0, 0, size, size).data;
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const idx = y * size + x;
-        const p = idx * 4;
-        const lum = (imgPixels[p] * 0.299 + imgPixels[p + 1] * 0.587 + imgPixels[p + 2] * 0.114) / 255.0;
-        const micro = (hash2(x * 0.5, y * 0.5) - 0.5) * 0.16;
-        const isRight = x >= half;
-        const isBottom = y >= half;
-
-        let h = lum + micro;
-        let rough = 0.78;
-        let ao = 0.86 + lum * 0.14;
-
-        if (!isRight && !isBottom) {
-          // Carved granite
-          const mortarY = (y % 32) < 2;
-          const mortarX = (((x + (Math.floor(y / 32) % 2) * 32)) % 64) < 2;
-          if (mortarY || mortarX) { h -= 0.42; ao = 0.45; rough = 0.94; }
-          else { rough = 0.74 + micro * 0.25; }
-        } else if (isRight && !isBottom) {
-          // Hammered gold/brass
-          rough = 0.26 + Math.abs(micro) * 0.35;
-          ao = 0.88 + lum * 0.12;
-        } else if (!isRight && isBottom) {
-          // Polished temple granite floor
-          const joint = (x % 64) < 2 || (y % 64) < 2;
-          if (joint) { h -= 0.30; ao = 0.55; rough = 0.86; }
-          else { rough = 0.32 + Math.abs(micro) * 0.22; ao = 0.92; }
-        } else {
-          // Carved teakwood doors
-          rough = 0.58 + micro * 0.20;
-          ao = 0.78 + lum * 0.22;
-        }
-
-        heightBuf[idx] = h;
-        roughData[p]     = Math.max(12, Math.min(250, Math.floor(rough * 255)));
-        roughData[p + 1] = Math.max(40, Math.min(255, Math.floor(ao * 255)));
-        roughData[p + 2] = 0;
-        roughData[p + 3] = 255;
-      }
-    }
-
-    // Sobel gradient -> Tangent-Space Normal Map
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const xm = (x - 1 + size) % size;
-        const xp = (x + 1) % size;
-        const ym = (y - 1 + size) % size;
-        const yp = (y + 1) % size;
-        const dx = (heightBuf[y * size + xp] - heightBuf[y * size + xm]) * 2.2;
-        const dy = (heightBuf[yp * size + x] - heightBuf[ym * size + x]) * 2.2;
-        let nx = -dx, ny = -dy, nz = 1.0;
-        const len = Math.hypot(nx, ny, nz) || 1.0;
-        nx /= len; ny /= len; nz /= len;
-        const p = (y * size + x) * 4;
-        normData[p]     = Math.floor((nx * 0.5 + 0.5) * 255);
-        normData[p + 1] = Math.floor((ny * 0.5 + 0.5) * 255);
-        normData[p + 2] = Math.floor((nz * 0.5 + 0.5) * 255);
-        normData[p + 3] = 255;
-      }
-    }
-
-    function uploadCanvasTex(unit, source) {
-      const tex = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      return tex;
-    }
-
-    function uploadBytesTex(unit, data) {
-      const tex = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      return tex;
-    }
-
-    return {
-      albedo: uploadCanvasTex(0, albedoC),
-      normal: uploadBytesTex(1, normData),
-      roughAo: uploadBytesTex(2, roughData)
-    };
+  // -------------------------------------------------------------------------
+  // 2. Minimal Fast Matrix Math (Float32Array column-major)
+  // -------------------------------------------------------------------------
+  function mat4Identity(out) {
+    out.fill(0); out[0] = out[5] = out[10] = out[15] = 1; return out;
   }
 
-  const pbrTextures = createProceduralPBRTextures();
-
-  // --- Shader 0: Atmospheric Sky + Moving Clouds + Palani Hills / Tiruchendur Horizon ---
-  const skyVs = `
-    attribute vec2 aQuad;
-    varying vec2 vUv;
-    void main() {
-      vUv = aQuad * 0.5 + 0.5;
-      gl_Position = vec4(aQuad, 0.999, 1.0);
+  function mat4Multiply(out, a, b) {
+    for (let c = 0; c < 4; c++) {
+      const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+      out[c * 4]     = a[0] * b0 + a[4] * b1 + a[8]  * b2 + a[12] * b3;
+      out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9]  * b2 + a[13] * b3;
+      out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+      out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
     }
-  `;
-  const skyFs = `
-    precision mediump float;
-    varying vec2 vUv;
-    uniform vec3 uSkyTop;
-    uniform vec3 uSkyBot;
-    uniform vec3 uHorizonTint;
-    uniform float uHillBoost;
-    uniform float uTime;
+    return out;
+  }
 
-    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float noise(vec2 p) {
-      vec2 i = floor(p); vec2 f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-                 mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  function mat4Perspective(out, fovRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovRad * 0.5);
+    const nf = 1.0 / (near - far);
+    out.fill(0);
+    out[0] = f / aspect;
+    out[5] = f;
+    out[10] = (far + near) * nf;
+    out[11] = -1;
+    out[14] = 2 * far * near * nf;
+    return out;
+  }
+
+  function mat4LookAt(out, ex, ey, ez, cx, cy, cz) {
+    let zx = ex - cx, zy = ey - cy, zz = ez - cz;
+    let zl = Math.hypot(zx, zy, zz) || 1;
+    zx /= zl; zy /= zl; zz /= zl;
+    let xx = zz, xy = 0, xz = -zx;
+    let xl = Math.hypot(xx, xy, xz) || 1;
+    xx /= xl; xz /= xl;
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+    out[0] = xx; out[4] = xy; out[8]  = xz; out[12] = -(xx * ex + xy * ey + xz * ez);
+    out[1] = yx; out[5] = yy; out[9]  = yz; out[13] = -(yx * ex + yy * ey + yz * ez);
+    out[2] = zx; out[6] = zy; out[10] = zz; out[14] = -(zx * ex + zy * ey + zz * ez);
+    out[3] = 0;  out[7] = 0;  out[11] = 0;  out[15] = 1;
+    return out;
+  }
+
+  function mat4TRS(out, tx, ty, tz, rx, ry, rz, sx, sy, sz) {
+    const cx = Math.cos(rx), sxr = Math.sin(rx);
+    const cy = Math.cos(ry), syr = Math.sin(ry);
+    const cz = Math.cos(rz), szr = Math.sin(rz);
+    // R = Ry * Rx * Rz
+    const m00 = cy * cz + syr * sxr * szr;
+    const m01 = cz * syr * sxr - cy * szr;
+    const m02 = cx * syr;
+    const m10 = cx * szr;
+    const m11 = cx * cz;
+    const m12 = -sxr;
+    const m20 = cy * sxr * szr - cz * syr;
+    const m21 = syr * szr + cy * cz * sxr;
+    const m22 = cx * cy;
+
+    out[0] = m00 * sx; out[1] = m10 * sx; out[2]  = m20 * sx; out[3]  = 0;
+    out[4] = m01 * sy; out[5] = m11 * sy; out[6]  = m21 * sy; out[7]  = 0;
+    out[8] = m02 * sz; out[9] = m12 * sz; out[10] = m22 * sz; out[11] = 0;
+    out[12] = tx;      out[13] = ty;      out[14] = tz;       out[15] = 1;
+    return out;
+  }
+
+  function mat3NormalFromMat4(out, m) {
+    // Upper 3x3 inverse-transpose for non-uniform scale safety
+    const a00 = m[0], a01 = m[1], a02 = m[2];
+    const a10 = m[4], a11 = m[5], a12 = m[6];
+    const a20 = m[8], a21 = m[9], a22 = m[10];
+    const b01 = a22 * a11 - a12 * a21;
+    const b11 = -a22 * a10 + a12 * a20;
+    const b21 = a21 * a10 - a11 * a20;
+    let det = a00 * b01 + a01 * b11 + a02 * b21;
+    if (Math.abs(det) < 1e-6) {
+      out[0] = 1; out[1] = 0; out[2] = 0;
+      out[3] = 0; out[4] = 1; out[5] = 0;
+      out[6] = 0; out[7] = 0; out[8] = 1;
+      return out;
     }
-    void main() {
-      float t = smoothstep(0.0, 0.90, vUv.y);
-      vec3 col = mix(uSkyBot + uHorizonTint, uSkyTop, t);
+    det = 1.0 / det;
+    out[0] = b01 * det;
+    out[1] = b11 * det;
+    out[2] = b21 * det;
+    out[3] = (-a22 * a01 + a02 * a21) * det;
+    out[4] = (a22 * a00 - a02 * a20) * det;
+    out[5] = (-a21 * a00 + a01 * a20) * det;
+    out[6] = (a12 * a01 - a02 * a11) * det;
+    out[7] = (-a12 * a00 + a02 * a10) * det;
+    out[8] = (a11 * a00 - a01 * a10) * det;
+    return out;
+  }
 
-      // Warm golden solar / moon atmospheric scattering
-      float aura = exp(-pow((vUv.x - 0.5) * 2.0, 2.0)) * exp(-pow((vUv.y - 0.44) * 3.1, 2.0));
-      col += vec3(0.48, 0.27, 0.10) * aura * (0.93 + 0.07 * sin(uTime * 1.1));
-
-      // Drifting layered cumulus clouds
-      vec2 c1 = vec2(vUv.x * 3.0 + uTime * 0.012, vUv.y * 4.2);
-      vec2 c2 = vec2(vUv.x * 6.4 - uTime * 0.008, vUv.y * 7.8);
-      float n = noise(c1) * 0.65 + noise(c2) * 0.35;
-      float cloud = smoothstep(0.54, 0.84, n) * smoothstep(0.32, 0.72, vUv.y);
-      col = mix(col, uSkyBot * 0.85 + vec3(0.22, 0.16, 0.18), cloud * 0.38);
-
-      // Optional Palani distant sacred hills silhouette
-      if (uHillBoost > 0.5) {
-        float ridge = 0.28 + 0.06 * sin(vUv.x * 9.0) + 0.03 * cos(vUv.x * 21.0);
-        if (vUv.y < ridge) {
-          col = mix(col, uSkyTop * 0.45 + vec3(0.08, 0.09, 0.15), 0.78);
-        }
-      }
-      gl_FragColor = vec4(col, 1.0);
+  // -------------------------------------------------------------------------
+  // 3. Shaders (Strict WebGL 1 / GLSL ES 1.00 — Cook-Torrance GGX PBR)
+  // -------------------------------------------------------------------------
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error('Shader error:', gl.getShaderInfoLog(sh));
+      return null;
     }
-  `;
+    return sh;
+  }
 
-  // --- Shader 1: Cook-Torrance GGX PBR + Atlas Normal/Roughness/AO + Soft Shadows + Water ---
-  const vsSource = `
+  function linkProgram(vsSrc, fsSrc) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error('Program link error:', gl.getProgramInfoLog(p));
+      return null;
+    }
+    return p;
+  }
+
+  // Main Cook-Torrance GGX PBR Shader for glTF 2.0 Meshes & Temple World
+  const PBR_VS = `
+    precision highp float;
     attribute vec3 aPos;
-    attribute vec3 aNormal;
-    attribute vec3 aColor;
+    attribute vec3 aNorm;
     attribute vec2 aUv;
-    attribute vec2 aMat; // x = metalness, y = atlas quadrant (0..3) or 4=water
-    uniform mat4 uProj;
-    uniform mat4 uView;
     uniform mat4 uModel;
+    uniform mat4 uViewProj;
+    uniform mat3 uNormalMatrix;
     varying vec3 vWorldPos;
     varying vec3 vNormal;
-    varying vec3 vColor;
     varying vec2 vUv;
-    varying vec2 vMat;
     void main() {
       vec4 wp = uModel * vec4(aPos, 1.0);
       vWorldPos = wp.xyz;
-      mat3 normalMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
-      vNormal = normalize(normalMat * aNormal);
-      vColor = aColor;
+      vNormal = normalize(uNormalMatrix * aNorm);
       vUv = aUv;
-      vMat = aMat;
-      gl_Position = uProj * uView * wp;
+      gl_Position = uViewProj * wp;
     }
   `;
 
-  const fsSource = `
-    precision mediump float;
+  const PBR_FS = `
+    precision highp float;
     varying vec3 vWorldPos;
     varying vec3 vNormal;
-    varying vec3 vColor;
     varying vec2 vUv;
-    varying vec2 vMat;
-
-    uniform sampler2D uTexAlbedo;
-    uniform sampler2D uTexNormal;
-    uniform sampler2D uTexRoughAo;
 
     uniform vec3 uCamPos;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunColor;
+    uniform vec3 uSkyTop;
+    uniform vec3 uSkyHorizon;
+    uniform float uAmbient;
     uniform vec3 uFogColor;
     uniform float uFogDensity;
-    uniform vec3 uSunColor;
-    uniform vec3 uSunDir;
-    uniform float uAmbient;
-    uniform float uLampStrength;
-    uniform float uEmissive;
-    uniform float uAlpha;
-    uniform vec3 uTint;
     uniform float uTime;
 
-    const float PI = 3.14159265;
+    uniform vec4 uBaseColorFactor;
+    uniform float uMetallicFactor;
+    uniform float uRoughnessFactor;
+    uniform vec3 uEmissiveFactor;
+    uniform float uHasBaseMap;
+    uniform float uHasNormalMap;
+    uniform float uHasMRMap;
+    uniform float uIsWater;
 
-    vec2 atlasUv(vec2 uv, float quad) {
-      vec2 tile = fract(uv) * 0.48 + 0.01;
-      if (quad < 0.5) return tile;
-      if (quad < 1.5) return tile + vec2(0.5, 0.0);
-      if (quad < 2.5) return tile + vec2(0.0, 0.5);
-      return tile + vec2(0.5, 0.5);
-    }
+    uniform sampler2D uBaseColorMap;
+    uniform sampler2D uNormalMap;
+    uniform sampler2D uMRMap;
+
+    uniform vec3 uPointPos[6];
+    uniform vec3 uPointCol[6];
+    uniform int uActiveLights;
+
+    const float PI = 3.14159265359;
 
     float D_GGX(float NdotH, float rough) {
       float a = rough * rough;
       float a2 = a * a;
-      float d = (NdotH * NdotH) * (a2 - 1.0) + 1.0;
-      return a2 / max(PI * d * d, 0.0005);
+      float denom = (NdotH * NdotH) * (a2 - 1.0) + 1.0;
+      return a2 / max(PI * denom * denom, 0.0005);
     }
 
-    vec3 F_Schlick(float cosT, vec3 F0) {
-      return F0 + (1.0 - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
+    float G_SchlickGGX(float NdotX, float rough) {
+      float r = rough + 1.0;
+      float k = (r * r) / 8.0;
+      return NdotX / max(NdotX * (1.0 - k) + k, 0.0005);
     }
 
-    float G_SchlickGGX(float NdotV, float rough) {
-      float k = ((rough + 1.0) * (rough + 1.0)) * 0.125;
-      return NdotV / (NdotV * (1.0 - k) + k);
+    vec3 F_Schlick(float cosTheta, vec3 F0) {
+      return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
     }
 
-    vec3 evalLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float metal, float rough, vec3 F0) {
+    vec3 evalCookTorrance(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float metal, float rough, vec3 F0) {
       vec3 H = normalize(V + L);
       float NdotL = max(dot(N, L), 0.0);
       float NdotV = max(dot(N, V), 0.001);
@@ -526,906 +317,928 @@
     }
 
     void main() {
-      // Emissive / Translucent Volumetric Light / Flames / Smoke / Petals
-      if (uEmissive > 0.5) {
-        float pulse = 0.90 + 0.10 * sin(uTime * 8.5 + vWorldPos.x * 2.7 + vWorldPos.z * 1.9);
-        gl_FragColor = vec4(vColor * uTint * pulse * 1.25, uAlpha);
-        return;
-      }
-
       vec3 N = normalize(vNormal);
       vec3 V = normalize(uCamPos - vWorldPos);
-      float metal = clamp(vMat.x, 0.0, 1.0);
-      float quad = vMat.y;
-      bool isWater = quad > 3.5;
 
-      vec3 albedo = vColor * uTint;
-      float rough = mix(0.76, 0.24, metal);
+      vec4 texBase = uHasBaseMap > 0.5 ? texture2D(uBaseColorMap, vUv) : vec4(1.0);
+      vec3 albedo = texBase.rgb * uBaseColorFactor.rgb;
+      // Approximate sRGB to linear
+      albedo = pow(max(albedo, vec3(0.001)), vec3(2.1));
+
       float ao = 1.0;
+      float rough = clamp(uRoughnessFactor, 0.08, 0.98);
+      float metal = clamp(uMetallicFactor, 0.0, 1.0);
 
-      if (isWater) {
-        // Animated Temple Theppakulam / Tiruchendur Ocean waves
-        float w1 = sin(vWorldPos.x * 2.8 + uTime * 2.0) * 0.08 + sin(vWorldPos.z * 1.9 - uTime * 1.4) * 0.06;
-        float w2 = cos(vWorldPos.z * 3.4 - uTime * 2.2) * 0.08 + cos(vWorldPos.x * 2.2 + uTime * 1.5) * 0.05;
-        N = normalize(vec3(w1, 1.0, w2));
-        rough = 0.14;
-        metal = 0.18;
-      } else {
-        vec2 auv = atlasUv(vUv, quad);
-        vec3 texAlb = texture2D(uTexAlbedo, auv).rgb;
-        vec3 texNrm = texture2D(uTexNormal, auv).rgb * 2.0 - 1.0;
-        vec2 texRA  = texture2D(uTexRoughAo, auv).rg;
-
-        // Blend material tint with procedural PBR texture atlas
-        albedo = mix(albedo, albedo * texAlb * 1.85, 0.68);
-        rough = clamp(mix(texRA.r, rough, 0.35), 0.14, 0.95);
-        ao = texRA.g * clamp(0.76 + 0.24 * smoothstep(0.0, 2.0, vWorldPos.y), 0.68, 1.0);
-
-        // Tangent-basis normal perturbation without derivative extensions
-        vec3 up = abs(N.y) < 0.98 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        vec3 T = normalize(cross(up, N));
-        vec3 B = cross(N, T);
-        N = normalize(N + (T * texNrm.x + B * texNrm.y) * 0.42);
+      if (uHasMRMap > 0.5) {
+        vec3 mr = texture2D(uMRMap, vUv).rgb;
+        ao = mix(1.0, mr.r, 0.85);
+        rough = clamp(mr.g * uRoughnessFactor, 0.08, 0.98);
+        metal = clamp(mr.b * uMetallicFactor, 0.0, 1.0);
       }
 
-      // Analytic soft architectural shadows on floor/courtyard
-      float shadow = 1.0;
-      if (vWorldPos.y < 0.25 && !isWater) {
-        // Pillars shadow footprint
-        float pGridZ = abs(fract((vWorldPos.z + 1.5) / 3.0) - 0.5) * 3.0;
-        float distPillarL = length(vec2(vWorldPos.x + 3.6, pGridZ));
-        float distPillarR = length(vec2(vWorldPos.x - 3.6, pGridZ));
-        if (vWorldPos.z > -4.0 && vWorldPos.z < 11.5) {
-          shadow *= smoothstep(0.45, 1.45, min(distPillarL, distPillarR)) * 0.48 + 0.52;
-        }
-        // Mandapam ceiling roof soft ambient shadow
-        if (abs(vWorldPos.x) < 4.6 && vWorldPos.z > -4.2 && vWorldPos.z < 11.2) {
-          shadow *= 0.72;
-        }
+      if (uHasNormalMap > 0.5) {
+        vec3 nTex = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+        vec3 upRef = abs(N.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(upRef, N));
+        vec3 B = normalize(cross(N, T));
+        N = normalize(T * (nTex.x * 0.65) + B * (nTex.y * 0.65) + N * max(nTex.z, 0.25));
+      }
+
+      if (uIsWater > 0.5) {
+        float w1 = sin(vWorldPos.x * 1.4 + uTime * 1.8) * 0.07;
+        float w2 = cos(vWorldPos.z * 1.6 - uTime * 1.4) * 0.07;
+        N = normalize(vec3(w1, 1.0, w2));
+        rough = 0.14;
+        metal = 0.22;
       }
 
       vec3 F0 = mix(vec3(0.04), albedo, metal);
+
+      // Soft architectural contact shadow under sanctum & pillars
+      float sanctumShade = smoothstep(-2.0, -11.0, vWorldPos.z) * (1.0 - smoothstep(4.0, 8.5, abs(vWorldPos.x)));
+      float sunVis = mix(1.0, 0.36, sanctumShade * 0.72);
+      float floorContact = smoothstep(0.0, 0.45, vWorldPos.y);
+      ao *= mix(0.74, 1.0, floorContact);
+
       vec3 Lo = vec3(0.0);
+      // 1. Directional Sun/Moon Cook-Torrance Light
+      Lo += evalCookTorrance(N, V, normalize(uSunDir), uSunColor * sunVis, albedo, metal, rough, F0);
 
-      // 1. Directional Sun / Moon PBR Light
-      vec3 Lsun = normalize(uSunDir);
-      Lo += evalLight(N, V, Lsun, uSunColor * 1.45 * shadow, albedo, metal, rough, F0);
-
-      // 2. Sanctum Sacred Oil-Lamp & Golden Vel Point Light
-      float flicker = 0.93 + 0.07 * sin(uTime * 7.8 + vWorldPos.x * 1.9);
-      vec3 lSanctum = vec3(0.0, 2.55, -4.45);
-      vec3 toS = lSanctum - vWorldPos;
-      float dS = length(toS);
-      float attenS = (9.5 * uLampStrength * flicker) / (1.0 + 0.11 * dS * dS);
-      Lo += evalLight(N, V, toS / max(dS, 0.001), vec3(1.0, 0.68, 0.26) * attenS, albedo, metal, rough, F0);
-
-      // 3. Mandapam Corridor Twin Brass Lamps
-      vec3 lL = vec3(-2.35, 1.95, 4.5);
-      vec3 lR = vec3( 2.35, 1.95, 4.5);
-      vec3 toL = lL - vWorldPos; float dL = length(toL);
-      vec3 toR = lR - vWorldPos; float dR = length(toR);
-      Lo += evalLight(N, V, toL / max(dL, 0.001), vec3(1.0, 0.66, 0.24) * (5.0 * uLampStrength * flicker) / (1.0 + 0.14 * dL * dL), albedo, metal, rough, F0);
-      Lo += evalLight(N, V, toR / max(dR, 0.001), vec3(1.0, 0.66, 0.24) * (5.0 * uLampStrength * flicker) / (1.0 + 0.14 * dR * dR), albedo, metal, rough, F0);
-
-      // 4. Rajagopuram Warm Gateway Lantern Light
-      vec3 lG = vec3(0.0, 4.6, 15.2);
-      vec3 toG = lG - vWorldPos; float dG = length(toG);
-      Lo += evalLight(N, V, toG / max(dG, 0.001), vec3(1.0, 0.72, 0.34) * (6.2 / (1.0 + 0.08 * dG * dG)), albedo, metal, rough, F0);
-
-      // Hemispheric IBL Ambient + Environment Reflection approximation
-      vec3 R = reflect(-V, N);
-      vec3 envRefl = mix(uFogColor * 1.15, uSunColor * 0.95, smoothstep(-0.2, 0.85, R.y));
-      vec3 Fenv = F_Schlick(max(dot(N, V), 0.0), F0);
-      vec3 ambientCol = (albedo * (1.0 - metal * 0.65) * uAmbient * (0.65 + 0.35 * (0.5 + 0.5 * N.y)) + envRefl * Fenv * (1.0 - rough) * 0.95) * ao;
-
-      vec3 color = ambientCol + Lo;
-
-      // Water shimmering reflection
-      if (isWater) {
-        float shimmer = pow(max(dot(R, normalize(vec3(0.0, 0.42, -1.0))), 0.0), 16.0);
-        color += uSunColor * shimmer * 0.85;
+      // 2. Dynamic Flickering Brass Diya & Sanctum Point Lights
+      for (int i = 0; i < 6; i++) {
+        if (i >= uActiveLights) break;
+        vec3 toL = uPointPos[i] - vWorldPos;
+        float dist = length(toL);
+        float atten = 1.0 / (1.0 + 0.14 * dist + 0.045 * dist * dist);
+        Lo += evalCookTorrance(N, V, toL / max(dist, 0.01), uPointCol[i] * atten, albedo, metal, rough, F0);
       }
 
-      // ACES-inspired filmic tone mapping + atmospheric fog
-      float dist = length(uCamPos - vWorldPos);
-      float fogFactor = clamp(1.0 - exp(-dist * uFogDensity), 0.0, 0.78);
-      color = color / (color + vec3(0.82));
-      color = pow(max(color, vec3(0.0)), vec3(0.92));
-      color = mix(color, uFogColor, fogFactor);
+      // 3. Hemispheric IBL Ambient + Specular Environment Reflection
+      vec3 R = reflect(-V, N);
+      vec3 hemi = mix(uSkyHorizon * 0.42, uSkyTop * 0.95, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
+      vec3 envSpec = mix(uSkyHorizon, uSkyTop, clamp(R.y * 0.5 + 0.5, 0.0, 1.0));
+      vec3 Fenv = F_Schlick(max(dot(N, V), 0.0), F0);
+      vec3 ibl = ((1.0 - Fenv) * (1.0 - metal) * albedo * hemi + Fenv * envSpec * (1.0 - rough * 0.65)) * uAmbient * ao;
 
-      gl_FragColor = vec4(color, uAlpha);
+      vec3 color = ibl + Lo + uEmissiveFactor * 1.45;
+
+      // ACES Filmic Tone Mapping + Gamma
+      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+      color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+
+      // Atmospheric Distance Haze
+      float camDist = length(uCamPos - vWorldPos);
+      float fogF = 1.0 - exp(-camDist * uFogDensity);
+      color = mix(color, uFogColor, clamp(fogF, 0.0, 0.85));
+
+      gl_FragColor = vec4(color, uBaseColorFactor.a);
     }
   `;
 
-  function buildProgram(vs, fs) {
-    function compile(type, src) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        console.error('Shader compile error:', gl.getShaderInfoLog(s));
-        return null;
-      }
-      return s;
+  // Sky Dome Gradient Shader
+  const SKY_VS = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.999, 1.0); }
+  `;
+  const SKY_FS = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform vec3 uSkyTop;
+    uniform vec3 uSkyHorizon;
+    uniform float uStarIntensity;
+    void main() {
+      float h = pow(clamp(vUv.y, 0.0, 1.0), 0.72);
+      vec3 col = mix(uSkyHorizon, uSkyTop, h);
+      float starGrid = fract(sin(dot(floor(vUv * 180.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float star = step(0.996, starGrid) * smoothstep(0.35, 0.85, vUv.y) * uStarIntensity;
+      col += vec3(star);
+      gl_FragColor = vec4(col, 1.0);
     }
-    const vS = compile(gl.VERTEX_SHADER, vs);
-    const fS = compile(gl.FRAGMENT_SHADER, fs);
-    if (!vS || !fS) return null;
-    const p = gl.createProgram();
-    gl.attachShader(p, vS);
-    gl.attachShader(p, fS);
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      console.error('Program link error:', gl.getProgramInfoLog(p));
-      return null;
+  `;
+
+  // Soft Glowing Particles (Incense Smoke, Sacred Embers, Flower Petals)
+  const PARTICLE_VS = `
+    precision mediump float;
+    attribute vec3 aPos;
+    attribute vec4 aCol;
+    attribute float aSize;
+    uniform mat4 uViewProj;
+    varying vec4 vCol;
+    void main() {
+      vec4 clip = uViewProj * vec4(aPos, 1.0);
+      gl_Position = clip;
+      gl_PointSize = clamp(aSize * (28.0 / max(clip.w, 1.0)), 2.0, 26.0);
+      vCol = aCol;
     }
-    return p;
-  }
+  `;
+  const PARTICLE_FS = `
+    precision mediump float;
+    varying vec4 vCol;
+    void main() {
+      vec2 d = gl_PointCoord - 0.5;
+      float r2 = dot(d, d);
+      if (r2 > 0.25) discard;
+      float alpha = smoothstep(0.25, 0.02, r2) * vCol.a;
+      gl_FragColor = vec4(vCol.rgb, alpha);
+    }
+  `;
 
-  const skyProg = buildProgram(skyVs, skyFs);
-  const prog = buildProgram(vsSource, fsSource);
-  if (!skyProg || !prog) {
-    startCanvas2DFallback();
-    return;
-  }
+  const pbrProg = linkProgram(PBR_VS, PBR_FS);
+  const skyProg = linkProgram(SKY_VS, SKY_FS);
+  const ptProg  = linkProgram(PARTICLE_VS, PARTICLE_FS);
 
-  const skyLocs = {
-    aQuad: gl.getAttribLocation(skyProg, 'aQuad'),
-    uSkyTop: gl.getUniformLocation(skyProg, 'uSkyTop'),
-    uSkyBot: gl.getUniformLocation(skyProg, 'uSkyBot'),
-    uHorizonTint: gl.getUniformLocation(skyProg, 'uHorizonTint'),
-    uHillBoost: gl.getUniformLocation(skyProg, 'uHillBoost'),
-    uTime: gl.getUniformLocation(skyProg, 'uTime')
+  // Cache PBR shader locations
+  const pbrLoc = {
+    aPos: gl.getAttribLocation(pbrProg, 'aPos'),
+    aNorm: gl.getAttribLocation(pbrProg, 'aNorm'),
+    aUv: gl.getAttribLocation(pbrProg, 'aUv'),
+    uModel: gl.getUniformLocation(pbrProg, 'uModel'),
+    uViewProj: gl.getUniformLocation(pbrProg, 'uViewProj'),
+    uNormalMatrix: gl.getUniformLocation(pbrProg, 'uNormalMatrix'),
+    uCamPos: gl.getUniformLocation(pbrProg, 'uCamPos'),
+    uSunDir: gl.getUniformLocation(pbrProg, 'uSunDir'),
+    uSunColor: gl.getUniformLocation(pbrProg, 'uSunColor'),
+    uSkyTop: gl.getUniformLocation(pbrProg, 'uSkyTop'),
+    uSkyHorizon: gl.getUniformLocation(pbrProg, 'uSkyHorizon'),
+    uAmbient: gl.getUniformLocation(pbrProg, 'uAmbient'),
+    uFogColor: gl.getUniformLocation(pbrProg, 'uFogColor'),
+    uFogDensity: gl.getUniformLocation(pbrProg, 'uFogDensity'),
+    uTime: gl.getUniformLocation(pbrProg, 'uTime'),
+    uBaseColorFactor: gl.getUniformLocation(pbrProg, 'uBaseColorFactor'),
+    uMetallicFactor: gl.getUniformLocation(pbrProg, 'uMetallicFactor'),
+    uRoughnessFactor: gl.getUniformLocation(pbrProg, 'uRoughnessFactor'),
+    uEmissiveFactor: gl.getUniformLocation(pbrProg, 'uEmissiveFactor'),
+    uHasBaseMap: gl.getUniformLocation(pbrProg, 'uHasBaseMap'),
+    uHasNormalMap: gl.getUniformLocation(pbrProg, 'uHasNormalMap'),
+    uHasMRMap: gl.getUniformLocation(pbrProg, 'uHasMRMap'),
+    uIsWater: gl.getUniformLocation(pbrProg, 'uIsWater'),
+    uBaseColorMap: gl.getUniformLocation(pbrProg, 'uBaseColorMap'),
+    uNormalMap: gl.getUniformLocation(pbrProg, 'uNormalMap'),
+    uMRMap: gl.getUniformLocation(pbrProg, 'uMRMap'),
+    uPointPos: gl.getUniformLocation(pbrProg, 'uPointPos[0]'),
+    uPointCol: gl.getUniformLocation(pbrProg, 'uPointCol[0]'),
+    uActiveLights: gl.getUniformLocation(pbrProg, 'uActiveLights')
   };
-  const skyQuadBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
 
-  const locs = {
-    aPos: gl.getAttribLocation(prog, 'aPos'),
-    aNormal: gl.getAttribLocation(prog, 'aNormal'),
-    aColor: gl.getAttribLocation(prog, 'aColor'),
-    aUv: gl.getAttribLocation(prog, 'aUv'),
-    aMat: gl.getAttribLocation(prog, 'aMat'),
-    uProj: gl.getUniformLocation(prog, 'uProj'),
-    uView: gl.getUniformLocation(prog, 'uView'),
-    uModel: gl.getUniformLocation(prog, 'uModel'),
-    uTexAlbedo: gl.getUniformLocation(prog, 'uTexAlbedo'),
-    uTexNormal: gl.getUniformLocation(prog, 'uTexNormal'),
-    uTexRoughAo: gl.getUniformLocation(prog, 'uTexRoughAo'),
-    uCamPos: gl.getUniformLocation(prog, 'uCamPos'),
-    uFogColor: gl.getUniformLocation(prog, 'uFogColor'),
-    uFogDensity: gl.getUniformLocation(prog, 'uFogDensity'),
-    uSunColor: gl.getUniformLocation(prog, 'uSunColor'),
-    uSunDir: gl.getUniformLocation(prog, 'uSunDir'),
-    uAmbient: gl.getUniformLocation(prog, 'uAmbient'),
-    uLampStrength: gl.getUniformLocation(prog, 'uLampStrength'),
-    uEmissive: gl.getUniformLocation(prog, 'uEmissive'),
-    uAlpha: gl.getUniformLocation(prog, 'uAlpha'),
-    uTint: gl.getUniformLocation(prog, 'uTint'),
-    uTime: gl.getUniformLocation(prog, 'uTime')
-  };
-
-  // --- Sculpted Mesh Builders (Lathe / Revolved / Beveled / Curved Arch) ---
-  function makeMeshBag() {
-    return { p: [], n: [], c: [], uv: [], m: [] };
+  // Fallback 1x1 white & flat-normal textures
+  function makeSolidTex(r, g, b, a) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([r, g, b, a]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return t;
   }
+  const whiteTex = makeSolidTex(255, 255, 255, 255);
 
-  function pushVert(bag, x, y, z, nx, ny, nz, col, u, v, metal, quad) {
-    bag.p.push(x, y, z);
-    bag.n.push(nx, ny, nz);
-    bag.c.push(col[0], col[1], col[2]);
-    bag.uv.push(u, v);
-    bag.m.push(metal, quad);
-  }
-
-  function addBox(bag, cx, cy, cz, sx, sy, sz, color, metal, quad) {
-    metal = metal || 0.0;
-    quad = quad || 0.0;
-    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
-    const faces = [
-      { n:[0,0,1],  v:[[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]],   u:[sx*0.4, sy*0.4] },
-      { n:[0,0,-1], v:[[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]], u:[sx*0.4, sy*0.4] },
-      { n:[0,1,0],  v:[[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]],   u:[sx*0.4, sz*0.4] },
-      { n:[0,-1,0], v:[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz]], u:[sx*0.4, sz*0.4] },
-      { n:[1,0,0],  v:[[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]],   u:[sz*0.4, sy*0.4] },
-      { n:[-1,0,0], v:[[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]], u:[sz*0.4, sy*0.4] }
-    ];
-    const uvCorners = [[0,0],[1,0],[1,1],[0,1]];
-    const idx = [0,1,2, 0,2,3];
-    for (let fi = 0; fi < faces.length; fi++) {
-      const f = faces[fi];
-      for (let k = 0; k < 6; k++) {
-        const i = idx[k];
-        pushVert(
-          bag,
-          cx + f.v[i][0], cy + f.v[i][1], cz + f.v[i][2],
-          f.n[0], f.n[1], f.n[2],
-          color,
-          uvCorners[i][0] * f.u[0], uvCorners[i][1] * f.u[1],
-          metal, quad
-        );
-      }
-    }
-  }
-
-  // Sculpted Lathe / Surface of Revolution (true carved temple pillars, lamps, bells, kalasams, lotus base)
-  function addLathe(bag, cx, cyBase, cz, profile, sides, color, metal, quad) {
-    sides = sides || 12;
-    metal = metal || 0.0;
-    quad = quad || 0.0;
-    for (let r = 0; r < profile.length - 1; r++) {
-      const r0 = profile[r][0], y0 = cyBase + profile[r][1];
-      const r1 = profile[r + 1][0], y1 = cyBase + profile[r + 1][1];
-      const dr = r1 - r0, dy = y1 - y0;
-      const nLen = Math.hypot(dy, -dr) || 1.0;
-      const nr = dy / nLen;
-      const ny = -dr / nLen;
-      const v0 = r / (profile.length - 1);
-      const v1 = (r + 1) / (profile.length - 1);
-
-      for (let s = 0; s < sides; s++) {
-        const a0 = (s / sides) * Math.PI * 2;
-        const a1 = ((s + 1) / sides) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const u0 = s / sides, u1 = (s + 1) / sides;
-
-        const p00 = [cx + c0 * r0, y0, cz + s0 * r0, c0 * nr, ny, s0 * nr, u0, v0];
-        const p10 = [cx + c1 * r0, y0, cz + s1 * r0, c1 * nr, ny, s1 * nr, u1, v0];
-        const p11 = [cx + c1 * r1, y1, cz + s1 * r1, c1 * nr, ny, s1 * nr, u1, v1];
-        const p01 = [cx + c0 * r1, y1, cz + s0 * r1, c0 * nr, ny, s0 * nr, u0, v1];
-
-        const verts = [p00, p10, p11, p00, p11, p01];
-        for (let i = 0; i < 6; i++) {
-          const vt = verts[i];
-          pushVert(bag, vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], color, vt[6] * 2.0, vt[7] * 2.0, metal, quad);
+  // -------------------------------------------------------------------------
+  // 4. Real Standards-Compliant glTF 2.0 Binary (.glb) Parser & Uploader
+  // -------------------------------------------------------------------------
+  function decodeImageBlob(bytes, mimeType) {
+    return new Promise(function (resolve) {
+      const blob = new Blob([bytes], { type: mimeType || 'image/png' });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        const isPot = (img.width & (img.width - 1)) === 0 && (img.height & (img.height - 1)) === 0;
+        if (isPot) {
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        } else {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         }
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        state.totalTextures++;
+        resolve(tex);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        resolve(whiteTex);
+      };
+      img.src = url;
+    });
+  }
+
+  function extractAccessorSlice(gltf, binBuffer, accIdx) {
+    const acc = gltf.accessors[accIdx];
+    const bv = gltf.bufferViews[acc.bufferView];
+    const byteOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const numComps = acc.type === 'SCALAR' ? 1 : (acc.type === 'VEC2' ? 2 : (acc.type === 'VEC3' ? 3 : 4));
+    const totalCount = acc.count * numComps;
+    if (acc.componentType === 5126) return new Float32Array(binBuffer, byteOffset, totalCount);
+    if (acc.componentType === 5123) return new Uint16Array(binBuffer, byteOffset, totalCount);
+    if (acc.componentType === 5125) return new Uint32Array(binBuffer, byteOffset, totalCount);
+    return new Uint16Array(binBuffer, byteOffset, totalCount);
+  }
+
+  async function parseAndUploadGLB(arrayBuffer) {
+    const view = new DataView(arrayBuffer);
+    const magic = view.getUint32(0, true);
+    const version = view.getUint32(4, true);
+    if (magic !== 0x46546C67 || version !== 2) {
+      throw new Error('Invalid GLB 2.0 header');
+    }
+
+    let offset = 12;
+    let gltf = null;
+    let binSlice = null;
+    while (offset < view.byteLength) {
+      const chunkLen = view.getUint32(offset, true);
+      const chunkType = view.getUint32(offset + 4, true);
+      offset += 8;
+      if (chunkType === 0x4E4F534A) {
+        const jsonStr = new TextDecoder('utf-8').decode(new Uint8Array(arrayBuffer, offset, chunkLen));
+        gltf = JSON.parse(jsonStr);
+      } else if (chunkType === 0x004E4942) {
+        binSlice = arrayBuffer.slice(offset, offset + chunkLen);
+      }
+      offset += chunkLen;
+    }
+    if (!gltf || !binSlice) throw new Error('Incomplete GLB chunks');
+
+    // Decode all embedded PNG textures asynchronously
+    const gpuTextures = [];
+    if (gltf.textures && gltf.images) {
+      for (let i = 0; i < gltf.textures.length; i++) {
+        const imgDef = gltf.images[gltf.textures[i].source];
+        const bv = gltf.bufferViews[imgDef.bufferView];
+        const imgBytes = new Uint8Array(binSlice, bv.byteOffset || 0, bv.byteLength);
+        gpuTextures.push(await decodeImageBlob(imgBytes, imgDef.mimeType));
       }
     }
+
+    // Parse PBR materials
+    const gpuMaterials = (gltf.materials || []).map(function (m) {
+      const pbr = m.pbrMetallicRoughness || {};
+      return {
+        name: m.name || 'Mat',
+        baseColorFactor: pbr.baseColorFactor || [1, 1, 1, 1],
+        metallicFactor: pbr.metallicFactor !== undefined ? pbr.metallicFactor : 0.0,
+        roughnessFactor: pbr.roughnessFactor !== undefined ? pbr.roughnessFactor : 0.8,
+        emissiveFactor: m.emissiveFactor || [0, 0, 0],
+        baseColorTex: pbr.baseColorTexture !== undefined ? gpuTextures[pbr.baseColorTexture.index] : null,
+        normalTex: m.normalTexture !== undefined ? gpuTextures[m.normalTexture.index] : null,
+        mrTex: pbr.metallicRoughnessTexture !== undefined ? gpuTextures[pbr.metallicRoughnessTexture.index] : null
+      };
+    });
+
+    // Upload GPU buffers per named node
+    const nodesByName = {};
+    let assetTris = 0;
+    (gltf.nodes || []).forEach(function (node) {
+      if (node.mesh === undefined) return;
+      const meshDef = gltf.meshes[node.mesh];
+      const primitives = [];
+      meshDef.primitives.forEach(function (prim) {
+        const pos = extractAccessorSlice(gltf, binSlice, prim.attributes.POSITION);
+        const norm = extractAccessorSlice(gltf, binSlice, prim.attributes.NORMAL);
+        const uv = extractAccessorSlice(gltf, binSlice, prim.attributes.TEXCOORD_0);
+        const idx = extractAccessorSlice(gltf, binSlice, prim.indices);
+        const idxType = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+
+        const posBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+
+        const normBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, norm, gl.STATIC_DRAW);
+
+        const uvBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+
+        const idxBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+
+        assetTris += Math.floor(idx.length / 3);
+        primitives.push({
+          posBuf: posBuf,
+          normBuf: normBuf,
+          uvBuf: uvBuf,
+          idxBuf: idxBuf,
+          idxCount: idx.length,
+          idxType: idxType,
+          material: gpuMaterials[prim.material || 0]
+        });
+      });
+      nodesByName[node.name || ('Node_' + node.mesh)] = {
+        name: node.name,
+        primitives: primitives
+      };
+    });
+
+    return { nodesByName: nodesByName, triangles: assetTris, textures: gpuTextures.length };
   }
 
-  // Sculpted Curved Prabhavali Arch (semicircular ornate sacred arch behind Lord Murugan's Vel)
-  function addCurvedArch(bag, cx, cyCenter, cz, radius, tubeR, segments, color, metal, quad) {
-    for (let i = 0; i < segments; i++) {
-      const t0 = (i / segments) * Math.PI;
-      const t1 = ((i + 1) / segments) * Math.PI;
-      const x0 = cx - Math.cos(t0) * radius, y0 = cyCenter + Math.sin(t0) * radius;
-      const x1 = cx - Math.cos(t1) * radius, y1 = cyCenter + Math.sin(t1) * radius;
-      const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
-      const len = Math.hypot(x1 - x0, y1 - y0) * 1.15;
-      addBox(bag, mx, my, cz, Math.max(tubeR, len), tubeR, tubeR * 0.9, color, metal, quad);
-    }
-  }
-
-  // Beveled Sculpted Leaf-Shaped Sakthi Vel Spearhead (authentic diamond ridge facets)
-  function addBeveledVelBlade(bag, cx, cyBase, cz, width, height, depth, color, metal) {
-    const midY = cyBase + height * 0.34;
-    const tipY = cyBase + height;
-    const left  = [cx - width * 0.5, midY, cz];
-    const right = [cx + width * 0.5, midY, cz];
-    const base  = [cx, cyBase, cz];
-    const tip   = [cx, tipY, cz];
-    const fMid  = [cx, midY, cz + depth * 0.5];
-    const bMid  = [cx, midY, cz - depth * 0.5];
-
-    const tris = [
-      [base, right, fMid,  [ 0.4, -0.3,  0.86]],
-      [base, fMid, left,   [-0.4, -0.3,  0.86]],
-      [fMid, right, tip,   [ 0.5,  0.25, 0.82]],
-      [left, fMid, tip,    [-0.5,  0.25, 0.82]],
-      [base, bMid, right,  [ 0.4, -0.3, -0.86]],
-      [base, left, bMid,   [-0.4, -0.3, -0.86]],
-      [bMid, tip, right,   [ 0.5,  0.25,-0.82]],
-      [left, tip, bMid,    [-0.5,  0.25,-0.82]]
-    ];
-    for (let i = 0; i < tris.length; i++) {
-      const t = tris[i];
-      for (let k = 0; k < 3; k++) {
-        pushVert(bag, t[k][0], t[k][1], t[k][2], t[3][0], t[3][1], t[3][2], color, k * 0.5, (k === 2 ? 1 : 0), metal, 1.0);
-      }
-    }
-  }
-
-  // Colors tuned for PBR lighting
-  const graniteDark  = [0.46, 0.45, 0.50];
-  const graniteWarm  = [0.64, 0.58, 0.54];
-  const graniteLight = [0.74, 0.67, 0.61];
-  const floorStone   = [0.46, 0.48, 0.56];
-  const goldMetal    = [0.98, 0.82, 0.36];
-  const brassMetal   = [0.88, 0.66, 0.28];
-  const teakWood     = [0.60, 0.36, 0.24];
-  const maroonCloth  = [0.58, 0.14, 0.22];
-  const marigold     = [0.98, 0.58, 0.14];
-  const jasmine      = [0.98, 0.96, 0.90];
-  const peacockTeal  = [0.10, 0.62, 0.56];
-  const peacockBlue  = [0.09, 0.34, 0.66];
-  const foliageGreen = [0.18, 0.42, 0.22];
-  const palmBark     = [0.44, 0.33, 0.24];
-  const waterBlue    = [0.10, 0.34, 0.52];
-
-  const staticBag = makeMeshBag();
-
-  // 1. Polished Granite Temple Courtyard Floor & Ceremonial Runner
-  addBox(staticBag, 0, -0.25, 4.0, 38.0, 0.5, 56.0, floorStone, 0.10, 2.0);
-  addBox(staticBag, 0, 0.02, 3.0, 2.55, 0.04, 25.0, maroonCloth, 0.02, 3.0);
-  addBox(staticBag, -1.34, 0.03, 3.0, 0.12, 0.05, 25.0, brassMetal, 0.86, 1.0);
-  addBox(staticBag,  1.34, 0.03, 3.0, 0.12, 0.05, 25.0, brassMetal, 0.86, 1.0);
-
-  // 2. Monumental 7-Tier Dravidian Rajagopuram with Curved Sala Roof & Lathe Kalasams (z = 14)
-  addBox(staticBag, -4.4, 3.6, 14.0, 4.7, 7.2, 3.1, graniteWarm, 0.04, 0.0);
-  addBox(staticBag,  4.4, 3.6, 14.0, 4.7, 7.2, 3.1, graniteWarm, 0.04, 0.0);
-  addBox(staticBag,  0.0, 6.4, 14.0, 13.6, 1.8, 3.3, graniteDark, 0.05, 0.0);
-  for (let tier = 0; tier < 7; tier++) {
-    const w = 12.4 - tier * 1.40;
-    const d = 3.1 - tier * 0.23;
-    const ty = 7.8 + tier * 1.12;
-    addBox(staticBag, 0, ty, 14.0, w, 0.98, d, tier % 2 === 0 ? graniteWarm : graniteDark, 0.05, 0.0);
-    addBox(staticBag, 0, ty + 0.54, 14.0, w + 0.26, 0.16, d + 0.26, brassMetal, 0.72, 1.0);
-    // Miniature carved kudu dormer niches along front face
-    for (let kx = -1; kx <= 1; kx++) {
-      const offsetX = kx * (w * 0.28);
-      addBox(staticBag, offsetX, ty, 14.0 + d * 0.51, 0.68, 0.62, 0.10, [0.14, 0.12, 0.16], 0.0, 0.0);
-      addBox(staticBag, offsetX, ty + 0.34, 14.0 + d * 0.53, 0.82, 0.12, 0.12, goldMetal, 0.92, 1.0);
-    }
-  }
-  // Curved barrel-vaulted Sala crest + 7 Lathe-Turned Golden Kalasams
-  const kalasamProfile = [[0.14,0.0],[0.09,0.12],[0.18,0.34],[0.15,0.52],[0.06,0.68],[0.01,0.92]];
-  addBox(staticBag, 0, 15.65, 14.0, 4.4, 0.75, 1.55, graniteLight, 0.06, 0.0);
-  addBox(staticBag, 0, 16.12, 14.0, 3.8, 0.45, 1.12, graniteWarm, 0.06, 0.0);
-  for (let k = -3; k <= 3; k++) {
-    addLathe(staticBag, k * 0.54, 16.34, 14.0, kalasamProfile, 10, goldMetal, 0.96, 1.0);
-  }
-
-  // Sculpted Lathe Kodimaram (Dwajasthambam Flagstaff) & Carved Balipeetham
-  const kodimaramProfile = [[0.28,0.0],[0.22,0.5],[0.19,2.8],[0.16,5.8],[0.13,7.9],[0.22,8.1],[0.05,8.55]];
-  addBox(staticBag, 0, 0.45, 11.0, 1.45, 0.90, 1.45, graniteWarm, 0.04, 0.0);
-  addBox(staticBag, 0, 0.98, 11.0, 1.08, 0.18, 1.08, brassMetal, 0.90, 1.0);
-  addLathe(staticBag, 0, 1.05, 11.0, kodimaramProfile, 12, goldMetal, 0.96, 1.0);
-  addBox(staticBag, 0, 8.95, 11.0, 1.05, 0.14, 0.22, goldMetal, 0.96, 1.0);
-
-  // 3. Sculpted Lathe Dravidian Pillars, Corbels & Brass Kuthuvilakku Oil Lamps
-  const pillarProfile = [
-    [0.54, 0.0], [0.50, 0.28], [0.38, 0.42], [0.36, 1.70],
-    [0.42, 1.85], [0.35, 2.02], [0.33, 3.35],
-    [0.46, 3.55], [0.32, 3.72], [0.56, 3.92], [0.62, 4.10]
-  ];
-  const lampProfile = [
-    [0.32, 0.0], [0.24, 0.12], [0.12, 0.24], [0.08, 0.60],
-    [0.14, 0.72], [0.07, 0.85], [0.07, 1.24], [0.24, 1.38], [0.18, 1.48]
-  ];
-  for (let z = 10.5; z >= -3.0; z -= 3.0) {
-    for (const side of [-1, 1]) {
-      const px = side * 3.6;
-      addBox(staticBag, px, 0.24, z, 1.24, 0.48, 1.24, graniteDark, 0.04, 0.0);
-      addLathe(staticBag, px, 0.48, z, pillarProfile, 12, graniteWarm, 0.06, 0.0);
-      // Decorative brass collar band around pillar waist
-      addLathe(staticBag, px, 2.26, z, [[0.38,0],[0.41,0.12],[0.38,0.24]], 12, brassMetal, 0.88, 1.0);
-      // Stepped Pushpapotika corbel brackets & overhead granite lintel
-      addBox(staticBag, px, 4.74, z, 1.56, 0.26, 0.96, graniteDark, 0.05, 0.0);
-      addBox(staticBag, px, 5.02, z, 1.78, 0.24, 1.38, graniteLight, 0.05, 0.0);
-      addBox(staticBag, 0, 5.34, z, 8.9, 0.42, 0.68, graniteDark, 0.05, 0.0);
-      // Fresh marigold & jasmine torana garlands
-      addBox(staticBag, side * 1.75, 4.88, z, 2.65, 0.18, 0.16, marigold, 0.02, 3.0);
-      addBox(staticBag, side * 1.75, 4.68, z, 2.15, 0.13, 0.14, jasmine, 0.02, 3.0);
-      // Revolved Brass Kuthuvilakku Oil Lamp
-      addLathe(staticBag, side * 2.35, 0.0, z, lampProfile, 12, brassMetal, 0.94, 1.0);
-    }
-  }
-  addBox(staticBag, 0, 5.74, 3.8, 9.4, 0.36, 16.6, graniteDark, 0.05, 0.0);
-  addBox(staticBag, -6.5, 2.6, 4.0, 0.72, 5.2, 22.0, graniteDark, 0.04, 0.0);
-  addBox(staticBag,  6.5, 2.6, 4.0, 0.72, 5.2, 22.0, graniteDark, 0.04, 0.0);
-  addBox(staticBag, -6.08, 4.55, 4.0, 0.22, 0.26, 22.0, brassMetal, 0.84, 1.0);
-  addBox(staticBag,  6.08, 4.55, 4.0, 0.22, 0.26, 22.0, brassMetal, 0.84, 1.0);
-
-  // 4. Garbhagriha Sanctum + Golden Vimana Spire (z = -5.5)
-  addBox(staticBag, 0, 2.8, -7.2, 7.4, 5.6, 4.2, graniteDark, 0.05, 0.0);
-  for (let v = 0; v < 4; v++) {
-    const s = 5.8 - v * 1.12;
-    addBox(staticBag, 0, 6.2 + v * 0.96, -7.2, s, 0.88, s, v % 2 === 0 ? goldMetal : brassMetal, 0.93, 1.0);
-  }
-  addLathe(staticBag, 0, 9.9, -7.2, [[1.15,0],[0.92,0.55],[0.45,1.15],[0.18,1.55],[0.03,2.05]], 12, goldMetal, 0.98, 1.0);
-
-  // Ornate Golden Sanctum Portal Frame & Peacock Emerald Torana
-  addLathe(staticBag, -1.72, 0.0, -4.95, [[0.28,0],[0.22,0.3],[0.20,4.05],[0.26,4.28]], 10, goldMetal, 0.95, 1.0);
-  addLathe(staticBag,  1.72, 0.0, -4.95, [[0.28,0],[0.22,0.3],[0.20,4.05],[0.26,4.28]], 10, goldMetal, 0.95, 1.0);
-  addBox(staticBag, 0.0, 4.32, -4.95, 4.0, 0.44, 0.46, goldMetal, 0.95, 1.0);
-  addBox(staticBag, 0.0, 4.74, -4.95, 2.5, 0.34, 0.36, peacockTeal, 0.45, 1.0);
-  addLathe(staticBag, 0.0, 4.92, -4.95, [[0.32,0],[0.24,0.22],[0.12,0.55],[0.02,0.78]], 10, goldMetal, 0.98, 1.0);
-  addBox(staticBag, 0, 2.15, -6.22, 3.05, 4.15, 0.18, maroonCloth, 0.02, 3.0);
-
-  // 5. Sacred Padma Peetham (Lotus Pedestal), Curved Prabhavali Arch & Beveled Sakthi Vel
-  addBox(staticBag, 0, 0.34, -5.25, 2.28, 0.68, 1.74, graniteWarm, 0.05, 0.0);
-  const lotusBaseProfile = [[0.84,0],[0.64,0.16],[0.76,0.32],[0.52,0.46],[0.62,0.58],[0.42,0.68]];
-  addLathe(staticBag, 0, 0.68, -5.25, lotusBaseProfile, 14, brassMetal, 0.94, 1.0);
-  // Curved Ornate Prabhavali Sacred Arch
-  addLathe(staticBag, -0.96, 0.72, -5.62, [[0.10,0],[0.08,2.25]], 8, goldMetal, 0.96, 1.0);
-  addLathe(staticBag,  0.96, 0.72, -5.62, [[0.10,0],[0.08,2.25]], 8, goldMetal, 0.96, 1.0);
-  addCurvedArch(staticBag, 0.0, 2.95, -5.62, 0.96, 0.15, 14, goldMetal, 0.96, 1.0);
-  // Fluted Golden Vel Staff + Sculpted Beveled Leaf Blade
-  addLathe(staticBag, 0, 1.32, -5.25, [[0.11,0],[0.08,0.15],[0.075,1.88],[0.14,1.98]], 10, goldMetal, 0.99, 1.0);
-  addBeveledVelBlade(staticBag, 0, 3.24, -5.25, 0.84, 1.24, 0.28, goldMetal, 1.0);
-  // Vibhuti (sacred ash stripes) & Kumkum tilak
-  addBox(staticBag, 0, 3.74, -5.09, 0.36, 0.045, 0.04, jasmine, 0.05, 3.0);
-  addBox(staticBag, 0, 3.65, -5.09, 0.34, 0.045, 0.04, jasmine, 0.05, 3.0);
-  addBox(staticBag, 0, 3.55, -5.08, 0.15, 0.15, 0.05, [0.95, 0.14, 0.14], 0.08, 3.0);
-  // Sculpted Jasmine & Rose Garlands draping the Vel
-  addLathe(staticBag, -0.28, 2.18, -5.14, [[0.07,0],[0.09,0.52],[0.06,1.04]], 8, jasmine, 0.02, 3.0);
-  addLathe(staticBag,  0.28, 2.18, -5.14, [[0.07,0],[0.09,0.52],[0.06,1.04]], 8, jasmine, 0.02, 3.0);
-  addBox(staticBag, 0.0, 2.16, -5.12, 0.68, 0.16, 0.14, [0.94, 0.18, 0.22], 0.02, 3.0);
-
-  // 6. Sculpted Mayil (Peacock Vahanam) — Revolved body, neck, crest & 9-plume iridescent fan
-  const mayilX = 1.72, mayilZ = -3.40;
-  addBox(staticBag, mayilX, 0.35, mayilZ, 0.88, 0.70, 0.88, graniteWarm, 0.04, 0.0);
-  addLathe(staticBag, mayilX, 0.70, mayilZ, [[0.36,0],[0.30,0.12],[0.24,0.18]], 12, brassMetal, 0.90, 1.0);
-  // Sculpted peacock body + curved neck + crested head
-  addLathe(staticBag, mayilX, 0.88, mayilZ, [[0.14,0],[0.28,0.18],[0.26,0.38],[0.15,0.52]], 12, peacockBlue, 0.58, 1.0);
-  addLathe(staticBag, mayilX - 0.07, 1.32, mayilZ + 0.10, [[0.09,0],[0.07,0.22],[0.06,0.44]], 10, peacockTeal, 0.65, 1.0);
-  addLathe(staticBag, mayilX - 0.11, 1.74, mayilZ + 0.15, [[0.04,0],[0.10,0.08],[0.07,0.16],[0.02,0.20]], 10, peacockBlue, 0.70, 1.0);
-  addBox(staticBag, mayilX - 0.17, 1.82, mayilZ + 0.24, 0.05, 0.04, 0.12, goldMetal, 0.95, 1.0);
-  // 9 Arched Iridescent Peacock Tail Plumes with Golden Ocelli
-  for (let f = -4; f <= 4; f++) {
-    const ang = f * 0.20;
-    const fx = mayilX + 0.08 + Math.sin(ang) * 0.58;
-    const fy = 1.32 + Math.cos(ang) * 0.50;
-    addBox(staticBag, fx, fy, mayilZ - 0.25, 0.13, 0.68, 0.05, f % 2 === 0 ? peacockTeal : peacockBlue, 0.62, 1.0);
-    addBox(staticBag, fx, fy + 0.24, mayilZ - 0.21, 0.08, 0.09, 0.05, goldMetal, 0.94, 1.0);
-  }
-
-  // Twin Sanctum Brass Kuthuvilakku Lamps & Dhupa Incense Censers
-  addLathe(staticBag, -1.18, 0.0, -4.50, lampProfile, 12, brassMetal, 0.95, 1.0);
-  addLathe(staticBag,  1.18, 0.0, -4.50, lampProfile, 12, brassMetal, 0.95, 1.0);
-  addLathe(staticBag, -0.95, 0.0, -4.38, [[0.18,0],[0.10,0.22],[0.18,0.48],[0.14,0.58]], 10, brassMetal, 0.92, 1.0);
-  addLathe(staticBag,  0.95, 0.0, -4.38, [[0.18,0],[0.10,0.22],[0.18,0.48],[0.14,0.58]], 10, brassMetal, 0.92, 1.0);
-
-  // 7. Theppakulam Sacred Temple Water Tank + Neerazhi Mandapam (z = -14.2)
-  addBox(staticBag, 0, -0.02, -14.2, 12.6, 0.08, 8.2, waterBlue, 0.20, 4.0);
-  addBox(staticBag, 0, 0.24, -9.9,  13.2, 0.48, 0.58, graniteWarm, 0.05, 0.0);
-  addBox(staticBag, 0, 0.24, -18.5, 13.2, 0.48, 0.58, graniteWarm, 0.05, 0.0);
-  addBox(staticBag, -6.4, 0.24, -14.2, 0.58, 0.48, 8.9, graniteWarm, 0.05, 0.0);
-  addBox(staticBag,  6.4, 0.24, -14.2, 0.58, 0.48, 8.9, graniteWarm, 0.05, 0.0);
-  // Central Neerazhi Mandapam Pavilion
-  addBox(staticBag, 0, 0.35, -14.2, 2.6, 0.70, 2.6, graniteDark, 0.05, 0.0);
-  for (const sx of [-0.88, 0.88]) {
-    for (const sz of [-13.32, -15.08]) {
-      addLathe(staticBag, sx, 0.70, sz, [[0.16,0],[0.12,1.28],[0.18,1.42]], 8, graniteLight, 0.05, 0.0);
-    }
-  }
-  addBox(staticBag, 0, 2.22, -14.2, 2.45, 0.24, 2.45, graniteWarm, 0.06, 0.0);
-  addLathe(staticBag, 0, 2.34, -14.2, [[1.12,0],[0.80,0.48],[0.36,1.02],[0.04,1.45]], 10, goldMetal, 0.94, 1.0);
-
-  // 8. Courtyard Coconut Palm Trunks (fronds rendered dynamically with wind sway!)
-  const treeSpots = [
-    [-9.4, 15.5], [9.4, 15.5], [-9.8, 6.2], [9.8, 6.2],
-    [-9.4, -4.6], [9.4, -4.6], [-9.2, -13.6], [9.2, -13.6]
-  ];
-  const trunkProfile = [[0.30,0],[0.24,1.8],[0.20,4.2],[0.15,6.4]];
-  for (let ti = 0; ti < treeSpots.length; ti++) {
-    addLathe(staticBag, treeSpots[ti][0], 0.0, treeSpots[ti][1], trunkProfile, 8, palmBark, 0.02, 3.0);
-  }
-
-  function uploadBag(bag) {
-    function makeBuf(arr) {
-      const b = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
-      return b;
-    }
+  // -------------------------------------------------------------------------
+  // 5. Temple Environment Base Geometry (Courtyard Floor, Sanctum Walls, Water, Hills)
+  // -------------------------------------------------------------------------
+  function createSimpleMesh(positions, normals, uvs, indices, mat) {
+    const posBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+    const normBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+    const uvBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+    const idxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
     return {
-      count: bag.p.length / 3,
-      p: makeBuf(bag.p),
-      n: makeBuf(bag.n),
-      c: makeBuf(bag.c),
-      uv: makeBuf(bag.uv),
-      m: makeBuf(bag.m)
+      primitives: [{
+        posBuf: posBuf, normBuf: normBuf, uvBuf: uvBuf, idxBuf: idxBuf,
+        idxCount: indices.length, idxType: gl.UNSIGNED_SHORT, material: mat
+      }]
     };
   }
 
-  const staticMesh = uploadBag(staticBag);
-
-  // Dynamic Mesh A: Sculpted Revolved Bronze Temple Bell + Chain + Clapper
-  const bellBag = makeMeshBag();
-  const bellProfile = [
-    [0.03, 0.0], [0.03, -1.02], [0.14, -1.08], [0.22, -1.24],
-    [0.27, -1.44], [0.39, -1.62], [0.43, -1.68], [0.38, -1.70]
-  ];
-  addLathe(bellBag, 0, 0, 0, bellProfile, 14, goldMetal, 0.98, 1.0);
-  addLathe(bellBag, 0, -1.78, 0, [[0.02,0],[0.08,0.08],[0.03,0.22]], 8, brassMetal, 0.94, 1.0);
-  const bellMesh = uploadBag(bellBag);
-
-  // Dynamic Mesh B: Ornate Carved Teak-and-Brass Sanctum Door Leaf (pivots at x=0)
-  const doorBag = makeMeshBag();
-  addBox(doorBag, 0.72, 2.02, 0.0, 1.44, 4.02, 0.14, teakWood, 0.10, 3.0);
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 3; c++) {
-      addLathe(doorBag, 0.28 + c * 0.44, 0.52 + r * 0.96, 0.08, [[0.07,0],[0.05,0.05],[0.01,0.08]], 6, goldMetal, 0.96, 1.0);
+  function makeBoxMesh(sx, sy, sz, mat, uvScale) {
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+    const p = [], n = [], u = [], idx = [];
+    const s = uvScale || 0.25;
+    function face(v0, v1, v2, v3, nx, ny, nz, wu, hv) {
+      const b = p.length / 3;
+      p.push(...v0, ...v1, ...v2, ...v3);
+      for (let k = 0; k < 4; k++) n.push(nx, ny, nz);
+      u.push(0, 0, wu, 0, wu, hv, 0, hv);
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     }
-  }
-  const doorMesh = uploadBag(doorBag);
-
-  // Dynamic Mesh C: Radiating Arched Palm Crown (6 fronds for wind sway)
-  const palmCrownBag = makeMeshBag();
-  for (let f = 0; f < 6; f++) {
-    const a = (f / 6) * Math.PI * 2;
-    const fx = Math.cos(a) * 1.15, fz = Math.sin(a) * 1.15;
-    addBox(palmCrownBag, fx * 0.55, 0.25, fz * 0.55, Math.abs(Math.cos(a)) * 1.6 + 0.55, 0.14, Math.abs(Math.sin(a)) * 1.6 + 0.55, foliageGreen, 0.02, 3.0);
-    addBox(palmCrownBag, fx * 1.10, -0.05, fz * 1.10, Math.abs(Math.cos(a)) * 1.2 + 0.40, 0.10, Math.abs(Math.sin(a)) * 1.2 + 0.40, [0.14, 0.34, 0.18], 0.02, 3.0);
-  }
-  const palmCrownMesh = uploadBag(palmCrownBag);
-
-  // Dynamic Mesh D: Tiruchendur Ocean Horizon Plane (rendered only in TIRUCHENDUR environment)
-  const seaBag = makeMeshBag();
-  addBox(seaBag, 0, -0.35, -42.0, 120.0, 0.10, 48.0, [0.06, 0.28, 0.48], 0.22, 4.0);
-  const seaMesh = uploadBag(seaBag);
-
-  // Dynamic Mesh E: Sculpted Teardrop Diya Flame (revolved flame contour)
-  const flameBag = makeMeshBag();
-  addLathe(flameBag, 0, 0, 0, [[0.02,0],[0.12,0.12],[0.10,0.28],[0.04,0.46],[0.005,0.62]], 8, [1.0, 1.0, 1.0], 1.0, 1.0);
-  const flameMesh = uploadBag(flameBag);
-
-  // Dynamic Mesh F: Unit Cube for Volumetric Shafts, Smoke, Petals, Flag & Birds
-  const unitBag = makeMeshBag();
-  addBox(unitBag, 0, 0, 0, 1, 1, 1, [1.0, 1.0, 1.0], 0.0, 1.0);
-  const unitMesh = uploadBag(unitBag);
-
-  // --- Matrix Math Helpers ---
-  function perspective(fovDeg, aspect, near, far) {
-    const f = 1.0 / Math.tan(fovDeg * Math.PI / 360.0);
-    const nf = 1 / (near - far);
-    return new Float32Array([
-      f / aspect, 0, 0, 0,
-      0, f, 0, 0,
-      0, 0, (far + near) * nf, -1,
-      0, 0, (2 * far * near) * nf, 0
-    ]);
-  }
-  function identity() {
-    return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
-  }
-  function makeView(cx, cy, cz, yaw, pitch) {
-    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rx = cyaw, ry = 0, rz = syaw;
-    const ux = -syaw * sp, uy = cp, uz = cyaw * sp;
-    const fx = -syaw * cp, fy = -sp, fz = cyaw * cp;
-    return new Float32Array([
-      rx, ux, fx, 0,
-      ry, uy, fy, 0,
-      rz, uz, fz, 0,
-      -(rx*cx + ry*cy + rz*cz),
-      -(ux*cx + uy*cy + uz*cz),
-      -(fx*cx + fy*cy + fz*cz),
-      1
-    ]);
-  }
-  function modelTRSZ(tx, ty, tz, sx, sy, sz, rotZ) {
-    rotZ = rotZ || 0;
-    const c = Math.cos(rotZ), s = Math.sin(rotZ);
-    return new Float32Array([
-      c*sx, s*sx, 0, 0,
-      -s*sy, c*sy, 0, 0,
-      0, 0, sz, 0,
-      tx, ty, tz, 1
-    ]);
-  }
-  function modelTRSY(tx, ty, tz, sx, sy, sz, rotY) {
-    const c = Math.cos(rotY), s = Math.sin(rotY);
-    return new Float32Array([
-      c*sx, 0, -s*sx, 0,
-      0, sy, 0, 0,
-      s*sz, 0, c*sz, 0,
-      tx, ty, tz, 1
-    ]);
+    face([-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz], 0, 0, 1, sx * s, sy * s);
+    face([hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz], 0, 0, -1, sx * s, sy * s);
+    face([hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], 1, 0, 0, sz * s, sy * s);
+    face([-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz], -1, 0, 0, sz * s, sy * s);
+    face([-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz], 0, 1, 0, sx * s, sz * s);
+    face([-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], 0, -1, 0, sx * s, sz * s);
+    return createSimpleMesh(p, n, u, idx, mat);
   }
 
-  function bindMesh(mesh) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.p);
-    gl.enableVertexAttribArray(locs.aPos);
-    gl.vertexAttribPointer(locs.aPos, 3, gl.FLOAT, false, 0, 0);
+  const matFloor = { baseColorFactor: [0.32, 0.30, 0.28, 1], metallicFactor: 0.06, roughnessFactor: 0.72, emissiveFactor: [0, 0, 0] };
+  const matWall  = { baseColorFactor: [0.46, 0.42, 0.37, 1], metallicFactor: 0.05, roughnessFactor: 0.80, emissiveFactor: [0, 0, 0] };
+  const matGoldRoof = { baseColorFactor: [0.95, 0.76, 0.32, 1], metallicFactor: 0.92, roughnessFactor: 0.25, emissiveFactor: [0, 0, 0] };
+  const matWater = { baseColorFactor: [0.09, 0.34, 0.44, 1], metallicFactor: 0.25, roughnessFactor: 0.14, emissiveFactor: [0, 0, 0], isWater: true };
+  const matHill  = { baseColorFactor: [0.18, 0.28, 0.20, 1], metallicFactor: 0.02, roughnessFactor: 0.92, emissiveFactor: [0, 0, 0] };
+  const matSand  = { baseColorFactor: [0.72, 0.62, 0.46, 1], metallicFactor: 0.02, roughnessFactor: 0.90, emissiveFactor: [0, 0, 0] };
+  const matTrunk = { baseColorFactor: [0.30, 0.21, 0.13, 1], metallicFactor: 0.02, roughnessFactor: 0.88, emissiveFactor: [0, 0, 0] };
+  const matLeaf  = { baseColorFactor: [0.14, 0.42, 0.18, 1], metallicFactor: 0.04, roughnessFactor: 0.74, emissiveFactor: [0, 0, 0] };
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.n);
-    gl.enableVertexAttribArray(locs.aNormal);
-    gl.vertexAttribPointer(locs.aNormal, 3, gl.FLOAT, false, 0, 0);
+  const meshCourtyard = makeBoxMesh(54, 0.4, 72, matFloor, 0.22);
+  const meshSanctumBack = makeBoxMesh(9.4, 7.6, 0.8, matWall, 0.3);
+  const meshSanctumSide = makeBoxMesh(0.8, 7.6, 9.2, matWall, 0.3);
+  const meshSanctumLintel = makeBoxMesh(9.4, 2.8, 0.8, matWall, 0.3);
+  const meshSanctumRoof = makeBoxMesh(9.8, 0.7, 9.8, matWall, 0.25);
+  const meshVimanaTier1 = makeBoxMesh(6.6, 1.5, 6.6, matGoldRoof, 0.3);
+  const meshVimanaTier2 = makeBoxMesh(4.2, 1.4, 4.2, matGoldRoof, 0.3);
+  const meshVimanaCrown = makeBoxMesh(1.9, 1.2, 1.9, matGoldRoof, 0.3);
+  const meshMandapamBeam = makeBoxMesh(1.1, 0.75, 24.0, matWall, 0.25);
+  const meshOuterWall = makeBoxMesh(0.9, 4.2, 64.0, matWall, 0.25);
+  const meshTankWater = makeBoxMesh(14.0, 0.15, 16.0, matWater, 0.2);
+  const meshOceanWater = makeBoxMesh(140.0, 0.15, 90.0, matWater, 0.1);
+  const meshBeachSand = makeBoxMesh(140.0, 0.25, 36.0, matSand, 0.15);
+  const meshHillBlock = makeBoxMesh(28.0, 14.0, 22.0, matHill, 0.1);
+  const meshPalmTrunk = makeBoxMesh(0.45, 8.5, 0.45, matTrunk, 0.4);
+  const meshPalmFrond = makeBoxMesh(3.8, 0.16, 0.75, matLeaf, 0.4);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.c);
-    gl.enableVertexAttribArray(locs.aColor);
-    gl.vertexAttribPointer(locs.aColor, 3, gl.FLOAT, false, 0, 0);
+  // Sky Quad VBO
+  const skyBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.uv);
-    gl.enableVertexAttribArray(locs.aUv);
-    gl.vertexAttribPointer(locs.aUv, 2, gl.FLOAT, false, 0, 0);
+  // Dynamic Particles (Embers + Incense Smoke + Flower Offering Petals)
+  const MAX_PARTICLES = 180;
+  const particles = [];
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    const isIncense = i < 45;
+    particles.push({
+      kind: isIncense ? 'incense' : 'ember',
+      x: isIncense ? (Math.random() - 0.5) * 2.8 : (Math.random() - 0.5) * 18.0,
+      y: isIncense ? 1.0 + Math.random() * 4.5 : 0.4 + Math.random() * 7.5,
+      z: isIncense ? -11.0 + (Math.random() - 0.5) * 2.2 : -13.0 + Math.random() * 34.0,
+      vx: (Math.random() - 0.5) * 0.25,
+      vy: isIncense ? 0.45 + Math.random() * 0.35 : 0.20 + Math.random() * 0.30,
+      vz: (Math.random() - 0.5) * 0.25,
+      size: isIncense ? 11.0 + Math.random() * 9.0 : 4.5 + Math.random() * 4.5,
+      col: isIncense ? [0.82, 0.86, 0.94, 0.22] : [1.0, 0.74, 0.28, 0.82],
+      life: 1.0
+    });
+  }
+  const ptPosData = new Float32Array(MAX_PARTICLES * 3);
+  const ptColData = new Float32Array(MAX_PARTICLES * 4);
+  const ptSizeData = new Float32Array(MAX_PARTICLES);
+  const ptPosBuf = gl.createBuffer();
+  const ptColBuf = gl.createBuffer();
+  const ptSizeBuf = gl.createBuffer();
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.m);
-    gl.enableVertexAttribArray(locs.aMat);
-    gl.vertexAttribPointer(locs.aMat, 2, gl.FLOAT, false, 0, 0);
+  // -------------------------------------------------------------------------
+  // 6. Progressive Priority glTF 2.0 (.glb) Asset Streaming
+  // -------------------------------------------------------------------------
+  const ASSET_QUEUE = [
+    { key: 'sanctum',   url: 'models/sanctum_vel_murti.glb',   label: 'Sanctum Vel & Prabhavali' },
+    { key: 'doorsBell', url: 'models/temple_doors_bell.glb',   label: 'Carved Teak Doors & Chola Bell' },
+    { key: 'lamp',      url: 'models/brass_kuthuvilakku.glb',  label: 'Brass Kuthuvilakku Lamps' },
+    { key: 'pillar',    url: 'models/carved_pillar.glb',       label: 'Vijayanagara Carved Pillars' },
+    { key: 'gopuram',   url: 'models/rajagopuram.glb',         label: '7-Tier Dravidian Rajagopuram' }
+  ];
+
+  async function streamAssets() {
+    for (let i = 0; i < ASSET_QUEUE.length; i++) {
+      const item = ASSET_QUEUE[i];
+      try {
+        const resp = await fetch(item.url);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const buf = await resp.arrayBuffer();
+        const parsed = await parseAndUploadGLB(buf);
+        state.loadedAssets[item.key] = parsed;
+        state.loadedCount++;
+        state.totalUniqueTris += parsed.triangles;
+        // Share granite PBR textures from loaded pillar GLB onto courtyard walls & floor!
+        if (item.key === 'pillar') {
+          const pNode = parsed.nodesByName.CarvedMandapamPillar;
+          if (pNode && pNode.primitives[0] && pNode.primitives[0].material) {
+            const gMat = pNode.primitives[0].material;
+            matFloor.baseColorTex = gMat.baseColorTex;
+            matFloor.normalTex = gMat.normalTex;
+            matFloor.mrTex = gMat.mrTex;
+            matWall.baseColorTex = gMat.baseColorTex;
+            matWall.normalTex = gMat.normalTex;
+            matWall.mrTex = gMat.mrTex;
+          }
+        }
+        hud.textContent = 'glTF 2.0 PBR · ' + state.loadedCount + '/' + state.totalAssets + ' GLB Assets (' + state.totalUniqueTris.toLocaleString() + ' unique tris)';
+        if (window.AndroidTempleBridge && window.AndroidTempleBridge.onAssetProgress) {
+          window.AndroidTempleBridge.onAssetProgress(state.loadedCount, state.totalAssets, state.totalUniqueTris, item.label);
+        }
+      } catch (err) {
+        console.error('Failed loading GLB:', item.url, err);
+        hud.textContent = 'Asset stream error: ' + item.url;
+      }
+    }
+    setTimeout(function () {
+      hud.style.opacity = '0.0';
+    }, 3200);
   }
 
-  function lerpVec3(cur, tgt, a) {
-    cur[0] += (tgt[0] - cur[0]) * a;
-    cur[1] += (tgt[1] - cur[1]) * a;
-    cur[2] += (tgt[2] - cur[2]) * a;
-  }
+  // -------------------------------------------------------------------------
+  // 7. Touch Orbit / Pinch / Free-Walk Controls
+  // -------------------------------------------------------------------------
+  let dragging = false, lastX = 0, lastY = 0, lastPinch = 0;
+  canvas.addEventListener('pointerdown', function (e) {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    state.yawOffset = Math.max(-1.45, Math.min(1.45, state.yawOffset - dx * 0.0055));
+    state.pitchOffset = Math.max(-0.55, Math.min(0.65, state.pitchOffset + dy * 0.0042));
+  });
+  window.addEventListener('pointerup', function () { dragging = false; });
+  canvas.addEventListener('touchmove', function (e) {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const d = Math.hypot(dx, dy);
+      if (lastPinch > 0) {
+        state.zoomOffset = Math.max(-5.5, Math.min(10.0, state.zoomOffset - (d - lastPinch) * 0.03));
+      }
+      lastPinch = d;
+    }
+  }, { passive: true });
+  canvas.addEventListener('touchend', function () { lastPinch = 0; });
 
-  const identMat = identity();
+  // -------------------------------------------------------------------------
+  // 8. Android JS Bridge API (100% backwards-compatible + v4.1 GLB stats)
+  // -------------------------------------------------------------------------
+  window.templeApi = {
+    setZone: function (z) {
+      const zp = ZONES[z] || ZONES[3];
+      state.zone = z;
+      state.goalCamX = zp.x; state.goalCamY = zp.y; state.goalCamZ = zp.z;
+      state.goalTgtX = zp.tx; state.goalTgtY = zp.ty; state.goalTgtZ = zp.tz;
+      state.yawOffset = 0; state.pitchOffset = 0; state.zoomOffset = 0;
+    },
+    setLighting: function (mode) {
+      if (LIGHTING[mode]) state.lightingKey = mode;
+    },
+    setQuality: function (q) {
+      if (QUALITY[q]) { state.qualityKey = q; resize(); }
+    },
+    setEnvironment: function (env) {
+      if (env === 'MANDAPAM' || env === 'PALANI' || env === 'TIRUCHENDUR') state.environment = env;
+    },
+    setDeityMode: function (mode) {
+      state.deityMode = mode === 'VEL' ? 'VEL' : 'SHANMUKHA';
+    },
+    setReducedMotion: function (flag) {
+      state.reducedMotion = !!flag;
+    },
+    toggleDoors: function () {
+      state.doorsOpen = !state.doorsOpen;
+      state.targetDoorAngle = state.doorsOpen ? 1.30 : 0.0;
+    },
+    ringBell: function () {
+      state.bellVel = 4.2;
+    },
+    lightDiya: function () {
+      state.lampsLit = state.lampsLit >= 18 ? 6 : state.lampsLit + 2;
+    },
+    offerFlowers: function () {
+      const petalCols = [[1.0, 0.96, 0.85, 0.95], [1.0, 0.62, 0.12, 0.95], [0.96, 0.30, 0.42, 0.95]];
+      for (let i = 45; i < 95; i++) {
+        const pt = particles[i];
+        pt.kind = 'petal';
+        pt.x = (Math.random() - 0.5) * 4.2;
+        pt.y = 4.8 + Math.random() * 2.4;
+        pt.z = -10.8 + (Math.random() - 0.5) * 3.4;
+        pt.vx = (Math.random() - 0.5) * 0.6;
+        pt.vy = -0.65 - Math.random() * 0.45;
+        pt.vz = (Math.random() - 0.5) * 0.5;
+        pt.size = 8.5 + Math.random() * 5.0;
+        pt.col = petalCols[i % petalCols.length];
+      }
+    },
+    stepForward: function (delta) {
+      const dx = state.goalTgtX - state.goalCamX;
+      const dz = state.goalTgtZ - state.goalCamZ;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = (dx / len) * delta;
+      const nz = (dz / len) * delta;
+      const nextZ = Math.max(-9.5, Math.min(40.0, state.goalCamZ + nz));
+      const nextX = Math.max(-18.0, Math.min(18.0, state.goalCamX + nx));
+      state.goalCamX = nextX; state.goalCamZ = nextZ;
+      state.goalTgtX += nx; state.goalTgtZ += nz;
+    },
+    strafe: function (delta) {
+      const dx = state.goalTgtX - state.goalCamX;
+      const dz = state.goalTgtZ - state.goalCamZ;
+      const len = Math.hypot(dx, dz) || 1;
+      const rx = (-dz / len) * delta;
+      const rz = (dx / len) * delta;
+      state.goalCamX = Math.max(-18.0, Math.min(18.0, state.goalCamX + rx));
+      state.goalCamZ = Math.max(-9.5, Math.min(40.0, state.goalCamZ + rz));
+      state.goalTgtX += rx; state.goalTgtZ += rz;
+    },
+    getAssetStats: function () {
+      return JSON.stringify({
+        loadedCount: state.loadedCount,
+        totalAssets: state.totalAssets,
+        uniqueTriangles: state.totalUniqueTris,
+        textures: state.totalTextures,
+        quality: state.qualityKey,
+        environment: state.environment
+      });
+    }
+  };
 
+  // -------------------------------------------------------------------------
+  // 9. Rendering Loop
+  // -------------------------------------------------------------------------
   function resize() {
-    const qCfg = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.MEDIUM;
-    const dpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
+    const q = QUALITY[state.qualityKey] || QUALITY.MEDIUM;
+    const dpr = Math.min(window.devicePixelRatio || 1, q.dpr);
     const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      gl.viewport(0, 0, w, h);
+      canvas.width = w; canvas.height = h;
     }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const projM = new Float32Array(16);
+  const viewM = new Float32Array(16);
+  const vpM   = new Float32Array(16);
+  const modM  = new Float32Array(16);
+  const normM = new Float32Array(9);
+
+  function drawNode(node, tx, ty, tz, rx, ry, rz, sx, sy, sz) {
+    if (!node || !node.primitives) return;
+    mat4TRS(modM, tx, ty, tz, rx || 0, ry || 0, rz || 0, sx || 1, sy || 1, sz || 1);
+    mat3NormalFromMat4(normM, modM);
+    gl.uniformMatrix4fv(pbrLoc.uModel, false, modM);
+    gl.uniformMatrix3fv(pbrLoc.uNormalMatrix, false, normM);
+
+    for (let i = 0; i < node.primitives.length; i++) {
+      const pr = node.primitives[i];
+      const mat = pr.material;
+      gl.uniform4fv(pbrLoc.uBaseColorFactor, mat.baseColorFactor);
+      gl.uniform1f(pbrLoc.uMetallicFactor, mat.metallicFactor);
+      gl.uniform1f(pbrLoc.uRoughnessFactor, mat.roughnessFactor);
+      gl.uniform3fv(pbrLoc.uEmissiveFactor, mat.emissiveFactor);
+      gl.uniform1f(pbrLoc.uIsWater, mat.isWater ? 1.0 : 0.0);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, mat.baseColorTex || whiteTex);
+      gl.uniform1i(pbrLoc.uBaseColorMap, 0);
+      gl.uniform1f(pbrLoc.uHasBaseMap, mat.baseColorTex ? 1.0 : 0.0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, mat.normalTex || whiteTex);
+      gl.uniform1i(pbrLoc.uNormalMap, 1);
+      gl.uniform1f(pbrLoc.uHasNormalMap, mat.normalTex ? 1.0 : 0.0);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, mat.mrTex || whiteTex);
+      gl.uniform1i(pbrLoc.uMRMap, 2);
+      gl.uniform1f(pbrLoc.uHasMRMap, mat.mrTex ? 1.0 : 0.0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, pr.posBuf);
+      gl.enableVertexAttribArray(pbrLoc.aPos);
+      gl.vertexAttribPointer(pbrLoc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, pr.normBuf);
+      gl.enableVertexAttribArray(pbrLoc.aNorm);
+      gl.vertexAttribPointer(pbrLoc.aNorm, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, pr.uvBuf);
+      gl.enableVertexAttribArray(pbrLoc.aUv);
+      gl.vertexAttribPointer(pbrLoc.aUv, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pr.idxBuf);
+      gl.drawElements(gl.TRIANGLES, pr.idxCount, pr.idxType, 0);
+    }
+  }
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function lerp3(dst, src, t) {
+    dst[0] = lerp(dst[0], src[0], t);
+    dst[1] = lerp(dst[1], src[1], t);
+    dst[2] = lerp(dst[2], src[2], t);
   }
 
   let lastTs = performance.now();
-  function render(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
+  const ptLightPos = new Float32Array(18);
+  const ptLightCol = new Float32Array(18);
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - lastTs) / 1000.0);
     lastTs = now;
-    const animScale = state.reducedMotion ? 0.14 : 1.0;
-    state.time += dt * animScale;
-    resize();
+    const tSec = now * 0.001;
+    const q = QUALITY[state.qualityKey] || QUALITY.MEDIUM;
 
-    const camLerp = state.reducedMotion ? 1.0 : Math.min(1.0, dt * 4.4);
-    state.camX  += (state.targetX - state.camX) * camLerp;
-    state.camY  += (state.targetY - state.camY) * camLerp;
-    state.camZ  += (state.targetZ - state.camZ) * camLerp;
-    state.yaw   += (state.targetYaw - state.yaw) * camLerp;
-    state.pitch += (state.targetPitch - state.pitch) * camLerp;
-    state.fov   += (state.targetFov - state.fov) * camLerp;
-    state.doorAngle += (state.targetDoorAngle - state.doorAngle) * Math.min(1.0, dt * 3.2);
+    // Smoothly interpolate lighting, camera, doors, and damped bell physics
+    const targetL = LIGHTING[state.lightingKey] || LIGHTING.DUSK;
+    const lSpeed = state.reducedMotion ? 0.25 : 0.06;
+    lerp3(state.curLight.skyTop, targetL.skyTop, lSpeed);
+    lerp3(state.curLight.skyHor, targetL.skyHor, lSpeed);
+    lerp3(state.curLight.sunDir, targetL.sunDir, lSpeed);
+    lerp3(state.curLight.sunCol, targetL.sunCol, lSpeed);
+    lerp3(state.curLight.fog, targetL.fog, lSpeed);
+    state.curLight.amb = lerp(state.curLight.amb, targetL.amb, lSpeed);
+    state.curLight.fogD = lerp(state.curLight.fogD, targetL.fogD, lSpeed);
+    state.curLight.diya = lerp(state.curLight.diya, targetL.diya, lSpeed);
 
-    // Smooth Day / Night lighting transitions
-    const preset = LIGHTING_PRESETS[state.lighting] || LIGHTING_PRESETS.DUSK;
-    const envCfg = ENVIRONMENTS[state.environment] || ENVIRONMENTS.MANDAPAM;
-    const qCfg   = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.MEDIUM;
-    const lLerp  = state.reducedMotion ? 1.0 : Math.min(1.0, dt * 2.2);
-    lerpVec3(state.curSkyTop, preset.skyTop, lLerp);
-    lerpVec3(state.curSkyBot, preset.skyBot, lLerp);
-    lerpVec3(state.curFog, preset.fog, lLerp);
-    lerpVec3(state.curSunCol, preset.sunColor, lLerp);
-    lerpVec3(state.curSunDir, preset.sunDir, lLerp);
-    state.curAmbient += (preset.ambient - state.curAmbient) * lLerp;
-    state.curGodRay  += (preset.godRay  - state.curGodRay)  * lLerp;
+    const camLerp = state.reducedMotion ? 0.22 : 0.09;
+    state.camX = lerp(state.camX, state.goalCamX, camLerp);
+    state.camY = lerp(state.camY, state.goalCamY, camLerp);
+    state.camZ = lerp(state.camZ, state.goalCamZ, camLerp);
+    state.tgtX = lerp(state.tgtX, state.goalTgtX, camLerp);
+    state.tgtY = lerp(state.tgtY, state.goalTgtY, camLerp);
+    state.tgtZ = lerp(state.tgtZ, state.goalTgtZ, camLerp);
 
-    // Damped pendulum physics for bronze temple bell
-    const bellAcc = -18.5 * state.bellSwing - 1.35 * state.bellVel;
-    state.bellVel += bellAcc * dt;
-    state.bellSwing += state.bellVel * dt;
+    state.doorAngle = lerp(state.doorAngle, state.targetDoorAngle, 0.09);
+    const bellAccel = -18.0 * state.bellAngle - 1.75 * state.bellVel;
+    state.bellVel += bellAccel * dt;
+    state.bellAngle += state.bellVel * dt;
 
-    gl.clearColor(state.curSkyTop[0], state.curSkyTop[1], state.curSkyTop[2], 1.0);
+    // Orbit offset camera around target
+    const dx = state.camX - state.tgtX;
+    const dy = state.camY - state.tgtY;
+    const dz = state.camZ - state.tgtZ;
+    const baseDist = Math.max(2.5, Math.hypot(dx, dy, dz) + state.zoomOffset);
+    const baseYaw = Math.atan2(dx, dz) + state.yawOffset + (state.reducedMotion ? 0 : Math.sin(tSec * 0.22) * 0.03);
+    const basePitch = Math.max(-0.45, Math.min(0.65, Math.asin(Math.max(-0.9, Math.min(0.9, dy / (Math.hypot(dx, dy, dz) || 1)))) + state.pitchOffset));
+    const ex = state.tgtX + Math.sin(baseYaw) * Math.cos(basePitch) * baseDist;
+    const ey = Math.max(1.3, state.tgtY + Math.sin(basePitch) * baseDist);
+    const ez = state.tgtZ + Math.cos(baseYaw) * Math.cos(basePitch) * baseDist;
+
+    mat4Perspective(projM, 52 * Math.PI / 180, canvas.width / Math.max(1, canvas.height), 0.25, 220.0);
+    mat4LookAt(viewM, ex, ey, ez, state.tgtX, state.tgtY, state.tgtZ);
+    mat4Multiply(vpM, projM, viewM);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // --- Pass 0: Atmospheric Sky + Moving Clouds + Hills ---
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
-    if (locs.aNormal >= 0) gl.disableVertexAttribArray(locs.aNormal);
-    if (locs.aColor >= 0)  gl.disableVertexAttribArray(locs.aColor);
-    if (locs.aUv >= 0)     gl.disableVertexAttribArray(locs.aUv);
-    if (locs.aMat >= 0)    gl.disableVertexAttribArray(locs.aMat);
-    gl.useProgram(skyProg);
-    gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadBuf);
-    gl.enableVertexAttribArray(skyLocs.aQuad);
-    gl.vertexAttribPointer(skyLocs.aQuad, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform3fv(skyLocs.uSkyTop, state.curSkyTop);
-    gl.uniform3fv(skyLocs.uSkyBot, state.curSkyBot);
-    gl.uniform3fv(skyLocs.uHorizonTint, envCfg.horizonTint);
-    gl.uniform1f(skyLocs.uHillBoost, envCfg.hillBoost);
-    gl.uniform1f(skyLocs.uTime, state.time);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-    // --- Pass 1: Physically Based 3D Temple Architecture ---
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(true);
-    gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, pbrTextures.albedo);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, pbrTextures.normal);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, pbrTextures.roughAo);
-    gl.uniform1i(locs.uTexAlbedo, 0);
-    gl.uniform1i(locs.uTexNormal, 1);
-    gl.uniform1i(locs.uTexRoughAo, 2);
-
-    const proj = perspective(state.fov, canvas.width / Math.max(1, canvas.height), 0.1, 130.0);
-    const view = makeView(state.camX, state.camY, state.camZ, state.yaw, state.pitch);
-    gl.uniformMatrix4fv(locs.uProj, false, proj);
-    gl.uniformMatrix4fv(locs.uView, false, view);
-    gl.uniform3f(locs.uCamPos, state.camX, state.camY, state.camZ);
-    gl.uniform3fv(locs.uFogColor, state.curFog);
-    gl.uniform1f(locs.uFogDensity, envCfg.mistDensity);
-    gl.uniform3fv(locs.uSunColor, state.curSunCol);
-    gl.uniform3fv(locs.uSunDir, state.curSunDir);
-    gl.uniform1f(locs.uAmbient, state.curAmbient);
-    gl.uniform1f(locs.uLampStrength, 0.85 + (state.lampsLit / state.maxLamps) * 1.15);
-    gl.uniform1f(locs.uEmissive, 0.0);
-    gl.uniform1f(locs.uAlpha, 1.0);
-    gl.uniform3f(locs.uTint, 1.0, 1.0, 1.0);
-    gl.uniform1f(locs.uTime, state.time);
-
-    // 1. Static Temple Architecture, Lathe Pillars, Gopuram, Vel & Sculpted Peacock
-    gl.uniformMatrix4fv(locs.uModel, false, identMat);
-    bindMesh(staticMesh);
-    gl.drawArrays(gl.TRIANGLES, 0, staticMesh.count);
-
-    // 1b. Optional Tiruchendur Ocean Horizon
-    if (envCfg.seaScale > 0.5) {
-      bindMesh(seaMesh);
-      gl.drawArrays(gl.TRIANGLES, 0, seaMesh.count);
-    }
-
-    // 2. Animated Carved Sanctum Twin Doors (swinging inward/outward cleanly)
-    bindMesh(doorMesh);
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSY(-1.52, 0.02, -4.92, 1.0, 1.0, 1.0, state.doorAngle));
-    gl.drawArrays(gl.TRIANGLES, 0, doorMesh.count);
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSY( 1.52, 0.02, -4.92, -1.0, 1.0, 1.0, -state.doorAngle));
-    gl.drawArrays(gl.TRIANGLES, 0, doorMesh.count);
-
-    // 3. Swinging Revolved Bronze Temple Bell
-    bindMesh(bellMesh);
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(0, 5.26, -2.55, 1, 1, 1, state.bellSwing));
-    gl.drawArrays(gl.TRIANGLES, 0, bellMesh.count);
-
-    // 4. Wind-Driven Swaying Multi-Frond Palm Crowns
-    bindMesh(palmCrownMesh);
-    for (let ti = 0; ti < treeSpots.length; ti++) {
-      const sway = Math.sin(state.time * 1.6 + ti * 0.9) * (state.environment === 'TIRUCHENDUR' ? 0.14 : 0.07);
-      gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(treeSpots[ti][0], 6.45, treeSpots[ti][1], 1, 1, 1, sway));
-      gl.drawArrays(gl.TRIANGLES, 0, palmCrownMesh.count);
-    }
-
-    // 5. Fluttering Crimson-Gold Kodimaram Temple Flag
-    bindMesh(unitMesh);
-    gl.uniform3f(locs.uTint, 0.88, 0.20, 0.16);
-    const flagWave = Math.sin(state.time * 3.4) * 0.14;
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(0.56, 8.55, 11.0, 0.98, 0.44, 0.05, flagWave));
-    gl.drawArrays(gl.TRIANGLES, 0, unitMesh.count);
-
-    // --- Pass 2: Emissive Sculpted Teardrop Diya Flames & Shanmukha Prabhavali ---
-    gl.uniform1f(locs.uEmissive, 1.0);
-    bindMesh(flameMesh);
-    let litDrawn = 0;
-    for (let z = -3.0; z <= 10.5 && litDrawn < state.lampsLit; z += 3.0) {
-      for (const side of [-1, 1]) {
-        if (litDrawn >= state.lampsLit) break;
-        const flick = 0.72 + 0.18 * Math.sin(state.time * 9.5 + z + side);
-        gl.uniform3f(locs.uTint, 1.0, 0.68, 0.18);
-        gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(side * 2.35, 1.46, z, flick, flick * 1.15, flick, Math.sin(state.time * 6 + z) * 0.08));
-        gl.drawArrays(gl.TRIANGLES, 0, flameMesh.count);
-        litDrawn++;
-      }
-    }
-    // Sanctum twin flanking diya flames
-    const sF = 0.86 + 0.16 * Math.sin(state.time * 10.5);
-    gl.uniform3f(locs.uTint, 1.0, 0.78, 0.28);
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(-1.18, 1.46, -4.50, sF, sF * 1.25, sF, 0));
-    gl.drawArrays(gl.TRIANGLES, 0, flameMesh.count);
-    gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ( 1.18, 1.46, -4.50, sF, sF * 1.25, sF, 0));
-    gl.drawArrays(gl.TRIANGLES, 0, flameMesh.count);
-
-    // Shanmukha 6-Flame Radiant Prabhavali Halo
-    if (state.deityMode === 'SHANMUKHA') {
-      gl.uniform3f(locs.uTint, 1.0, 0.88, 0.42);
-      for (let s = 0; s < 6; s++) {
-        const ang = (0.14 + s * 0.144) * Math.PI;
-        const hx = -Math.cos(ang) * 0.96;
-        const hy = 2.95 + Math.sin(ang) * 0.96;
-        const sz = 0.56 + 0.10 * Math.sin(state.time * 6.0 + s);
-        gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(hx, hy, -5.54, sz, sz, sz, 0));
-        gl.drawArrays(gl.TRIANGLES, 0, flameMesh.count);
-      }
-    }
-
-    // Circling Flapping Birds Above Courtyard
-    bindMesh(unitMesh);
-    if (!state.reducedMotion && qCfg.birds) {
-      gl.uniform3f(locs.uTint, 0.94, 0.90, 0.84);
-      for (let b = 0; b < state.birds.length; b++) {
-        const bird = state.birds[b];
-        const a = state.time * bird.speed + bird.phase;
-        const bx = Math.cos(a) * bird.radius;
-        const bz = Math.sin(a) * bird.radius;
-        const flap = Math.sin(state.time * 7.5 + b) * 0.36;
-        gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(bx, bird.height, bz, 0.44, 0.05, 0.15, flap));
-        gl.drawArrays(gl.TRIANGLES, 0, unitMesh.count);
-      }
-    }
-
-    // Falling Jasmine, Marigold & Hibiscus Flower Petals
-    for (let i = state.petals.length - 1; i >= 0; i--) {
-      const p = state.petals[i];
-      p.x += p.vx * dt + Math.sin(state.time * 3.2 + i) * 0.005;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.life -= dt * 0.16;
-      if (p.y < 0.08 || p.life <= 0) {
-        state.petals.splice(i, 1);
-        continue;
-      }
-      if (p.kind === 1)      gl.uniform3f(locs.uTint, 0.96, 0.22, 0.26);
-      else if (p.kind === 2) gl.uniform3f(locs.uTint, 0.98, 0.62, 0.14);
-      else                   gl.uniform3f(locs.uTint, 0.99, 0.96, 0.88);
-      gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(p.x, p.y, p.z, 0.12, 0.04, 0.12, state.time * 2.8 + i));
-      gl.drawArrays(gl.TRIANGLES, 0, unitMesh.count);
-    }
-
-    // --- Pass 3: Translucent Volumetric Light Shafts & Soft Incense Smoke Plumes ---
-    gl.enable(gl.BLEND);
+    // --- Pass 1: Sky Dome ---
     gl.depthMask(false);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.useProgram(skyProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+    const skyLoc = gl.getAttribLocation(skyProg, 'aPos');
+    gl.enableVertexAttribArray(skyLoc);
+    gl.vertexAttribPointer(skyLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform3fv(gl.getUniformLocation(skyProg, 'uSkyTop'), state.curLight.skyTop);
+    gl.uniform3fv(gl.getUniformLocation(skyProg, 'uSkyHorizon'), state.curLight.skyHor);
+    gl.uniform1f(gl.getUniformLocation(skyProg, 'uStarIntensity'), state.lightingKey === 'NIGHT' ? 0.9 : (state.lightingKey === 'DUSK' ? 0.25 : 0.0));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.depthMask(true);
 
-    if (qCfg.volumetric && state.curGodRay > 0.10) {
-      gl.uniform3fv(locs.uTint, state.curSunCol);
-      gl.uniform1f(locs.uAlpha, state.curGodRay * 0.13);
-      const beamSpots = [[-0.2, 3.3, -3.4], [0.4, 3.4, 2.2], [-0.4, 3.5, 7.6]];
-      for (let bi = 0; bi < beamSpots.length; bi++) {
-        const b = beamSpots[bi];
-        gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(b[0], b[1], b[2], 1.25, 6.4, 0.65, -0.26));
-        gl.drawArrays(gl.TRIANGLES, 0, unitMesh.count);
+    // --- Pass 2: Cook-Torrance PBR glTF 2.0 Scene ---
+    gl.useProgram(pbrProg);
+    gl.uniformMatrix4fv(pbrLoc.uViewProj, false, vpM);
+    gl.uniform3f(pbrLoc.uCamPos, ex, ey, ez);
+    gl.uniform3fv(pbrLoc.uSunDir, state.curLight.sunDir);
+    gl.uniform3fv(pbrLoc.uSunColor, state.curLight.sunCol);
+    gl.uniform3fv(pbrLoc.uSkyTop, state.curLight.skyTop);
+    gl.uniform3fv(pbrLoc.uSkyHorizon, state.curLight.skyHor);
+    gl.uniform1f(pbrLoc.uAmbient, state.curLight.amb);
+    gl.uniform3fv(pbrLoc.uFogColor, state.curLight.fog);
+    gl.uniform1f(pbrLoc.uFogDensity, state.curLight.fogD);
+    gl.uniform1f(pbrLoc.uTime, tSec);
+
+    // Flickering Sacred Diya Point Lights
+    const lampBoost = state.curLight.diya * (0.75 + state.lampsLit * 0.055);
+    const lightDefs = [
+      [0.0, 4.6, -11.2, 2.8, 1.55, 0.55],
+      [-2.3, 2.7, -9.2, 2.2, 1.25, 0.42],
+      [ 2.3, 2.7, -9.2, 2.2, 1.25, 0.42],
+      [-4.2, 2.6,  0.5, 1.9, 1.05, 0.35],
+      [ 4.2, 2.6,  0.5, 1.9, 1.05, 0.35],
+      [ 0.0, 3.6, 12.0, 1.7, 0.95, 0.32]
+    ];
+    const nLights = Math.min(q.maxLights, lightDefs.length);
+    for (let i = 0; i < nLights; i++) {
+      const flk = state.reducedMotion ? 1.0 : (0.92 + 0.14 * Math.sin(tSec * (6.2 + i * 1.3) + i * 2.1));
+      ptLightPos[i * 3]     = lightDefs[i][0];
+      ptLightPos[i * 3 + 1] = lightDefs[i][1];
+      ptLightPos[i * 3 + 2] = lightDefs[i][2];
+      ptLightCol[i * 3]     = lightDefs[i][3] * lampBoost * flk;
+      ptLightCol[i * 3 + 1] = lightDefs[i][4] * lampBoost * flk;
+      ptLightCol[i * 3 + 2] = lightDefs[i][5] * lampBoost * flk;
+    }
+    gl.uniform3fv(pbrLoc.uPointPos, ptLightPos);
+    gl.uniform3fv(pbrLoc.uPointCol, ptLightCol);
+    gl.uniform1i(pbrLoc.uActiveLights, nLights);
+
+    // Courtyard Floor & Garbhagriha Sanctum Enclosure + Golden Vimana
+    drawNode(meshCourtyard, 0, -0.2, 6.0);
+    drawNode(meshSanctumBack, 0, 3.8, -15.8);
+    drawNode(meshSanctumSide, -4.5, 3.8, -11.6);
+    drawNode(meshSanctumSide,  4.5, 3.8, -11.6);
+    drawNode(meshSanctumLintel, 0, 6.2, -7.4);
+    drawNode(meshSanctumRoof, 0, 7.9, -11.6);
+    drawNode(meshVimanaTier1, 0, 9.0, -11.6);
+    drawNode(meshVimanaTier2, 0, 10.4, -11.6);
+    drawNode(meshVimanaCrown, 0, 11.7, -11.6);
+    drawNode(meshMandapamBeam, -4.5, 6.1, 4.5);
+    drawNode(meshMandapamBeam,  4.5, 6.1, 4.5);
+    drawNode(meshOuterWall, -24.0, 2.1, 4.0);
+    drawNode(meshOuterWall,  24.0, 2.1, 4.0);
+
+    // Switchable Environment Scenery (Classic Theppakulam / Palani Hills / Tiruchendur Seashore)
+    if (state.environment === 'TIRUCHENDUR') {
+      drawNode(meshBeachSand, 0, -0.32, 56.0);
+      drawNode(meshOceanWater, 0, -0.36, 92.0);
+    } else if (state.environment === 'PALANI') {
+      drawNode(meshHillBlock, -34, 4.5, -26, 0, 0.35, 0, 1.3, 1.4, 1.2);
+      drawNode(meshHillBlock,  34, 5.2, -24, 0, -0.42, 0, 1.4, 1.6, 1.3);
+      drawNode(meshHillBlock,   0, 6.8, -42, 0, 0.12, 0, 1.9, 1.8, 1.2);
+      drawNode(meshTankWater, 14.0, -0.02, 2.0);
+    } else {
+      drawNode(meshTankWater, 14.0, -0.02, 2.0);
+    }
+
+    // Swaying Temple Grove Coconut Palms
+    const palmCoords = [[-16, -6], [-18, 10], [-16, 26], [18, 22], [17, -12]];
+    const sway = state.reducedMotion ? 0 : Math.sin(tSec * 1.1) * 0.05;
+    for (let p = 0; p < palmCoords.length; p++) {
+      const px = palmCoords[p][0], pz = palmCoords[p][1];
+      drawNode(meshPalmTrunk, px, 4.2, pz, 0.04, 0, sway);
+      for (let f = 0; f < 5; f++) {
+        const ang = (f / 5) * Math.PI * 2 + p;
+        drawNode(meshPalmFrond, px + Math.cos(ang) * 1.6, 8.3, pz + Math.sin(ang) * 1.6, 0.25, ang, sway);
       }
     }
 
-    // Soft Rising Incense Smoke Wisps
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    const incenseCount = Math.floor(state.incense.length * qCfg.particleScale);
-    gl.uniform3f(locs.uTint, 0.92, 0.88, 0.82);
-    for (let i = 0; i < incenseCount; i++) {
-      const m = state.incense[i];
-      m.y += m.speed * dt * animScale;
-      if (m.y > 4.6) m.y = 0.62;
-      const life = 1.0 - (m.y - 0.62) / 4.0;
-      const mx = m.x + Math.sin(state.time * 1.2 + m.phase + m.y * 0.9) * (0.14 + (1.0 - life) * 0.36);
-      const sz = m.scale * (0.7 + (1.0 - life) * 1.5);
-      gl.uniform1f(locs.uAlpha, Math.max(0.0, Math.sin(life * Math.PI) * 0.18));
-      gl.uniformMatrix4fv(locs.uModel, false, modelTRSZ(mx, m.y, m.z, sz, sz * 1.3, sz, state.time * 0.6 + m.phase));
-      gl.drawArrays(gl.TRIANGLES, 0, unitMesh.count);
+    // --- Render Loaded GLB 2.0 Assets ---
+    // 1. Sanctum Vel & Shanmukha Prabhavali (sanctum_vel_murti.glb)
+    if (state.loadedAssets.sanctum) {
+      const sn = state.loadedAssets.sanctum.nodesByName;
+      drawNode(sn.SanctumVelMain, 0.0, 0.0, -11.9, 0, 0, 0, 1.0, 1.0, 1.0);
+      if (state.deityMode === 'SHANMUKHA' && sn.ShanmukhaFlames) {
+        const pulse = state.reducedMotion ? 1.0 : (1.0 + 0.045 * Math.sin(tSec * 4.5));
+        drawNode(sn.ShanmukhaFlames, 0.0, 0.0, -11.9, 0, 0, 0, pulse, pulse, pulse);
+      }
     }
 
+    // 2. Twin Animated Carved Teak Sanctum Doors & Revolved Chola Bronze Bell (temple_doors_bell.glb)
+    if (state.loadedAssets.doorsBell) {
+      const db = state.loadedAssets.doorsBell.nodesByName;
+      drawNode(db.LeftDoorLeaf, -1.86, 0.0, -7.45, 0, -state.doorAngle, 0);
+      drawNode(db.RightDoorLeaf, 1.86, 0.0, -7.45, 0,  state.doorAngle, 0);
+      drawNode(db.TempleBell, 0.0, 6.25, -3.6, state.bellAngle, 0, state.bellAngle * 0.25);
+    }
+
+    // 3. Instanced Brass Kuthuvilakku Oil Lamps (brass_kuthuvilakku.glb)
+    if (state.loadedAssets.lamp) {
+      const lm = state.loadedAssets.lamp.nodesByName;
+      const lampSpots = [
+        [-2.4, -9.2], [2.4, -9.2],
+        [-3.6, -4.5], [3.6, -4.5],
+        [-4.2,  2.5], [4.2,  2.5],
+        [-4.2, 10.0], [4.2, 10.0]
+      ];
+      const count = Math.min(q.maxLamps, lampSpots.length);
+      for (let i = 0; i < count; i++) {
+        const lx = lampSpots[i][0], lz = lampSpots[i][1];
+        drawNode(lm.KuthuvilakkuBody, lx, 0.0, lz, 0, 0, 0, 0.92, 0.92, 0.92);
+        if (i * 2 < state.lampsLit && lm.KuthuvilakkuFlames) {
+          const fl = state.reducedMotion ? 0.92 : (0.90 + 0.06 * Math.sin(tSec * 8.0 + i));
+          drawNode(lm.KuthuvilakkuFlames, lx, 0.0, lz, 0, 0, 0, 0.92, fl, 0.92);
+        }
+      }
+    }
+
+    // 4. Instanced Vijayanagara Carved Mandapam Pillars (carved_pillar.glb)
+    if (state.loadedAssets.pillar) {
+      const pn = state.loadedAssets.pillar.nodesByName.CarvedMandapamPillar;
+      const zRows = [-4.0, 0.5, 5.0, 9.5, 14.0, -1.8, 7.2, 12.0];
+      let drawn = 0;
+      for (let r = 0; r < zRows.length && drawn < q.maxPillars; r++) {
+        const pz = zRows[r];
+        const xOff = r < 5 ? 4.5 : 10.5;
+        drawNode(pn, -xOff, 0.0, pz); drawn++;
+        if (drawn < q.maxPillars) { drawNode(pn, xOff, 0.0, pz); drawn++; }
+      }
+    }
+
+    // 5. Monumental 7-Tier Dravidian Rajagopuram (rajagopuram.glb)
+    if (state.loadedAssets.gopuram) {
+      const gn = state.loadedAssets.gopuram.nodesByName.DravidianRajagopuram;
+      drawNode(gn, 0.0, 0.0, 22.5, 0, 0, 0, 1.05, 1.05, 1.05);
+    }
+
+    // --- Pass 3: Sacred Embers, Incense Smoke & Offered Flower Petals ---
+    const activePts = Math.min(q.particles, MAX_PARTICLES);
+    for (let i = 0; i < activePts; i++) {
+      const pt = particles[i];
+      if (!state.reducedMotion) {
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.z += pt.vz * dt;
+        if (pt.kind === 'petal') {
+          if (pt.y < 0.15) {
+            pt.kind = 'ember';
+            pt.y = 0.5 + Math.random() * 5.0;
+            pt.vy = 0.25;
+            pt.col = [1.0, 0.74, 0.28, 0.80];
+          }
+        } else if (pt.y > (pt.kind === 'incense' ? 6.5 : 8.5)) {
+          pt.y = pt.kind === 'incense' ? 1.1 : 0.4;
+          pt.x = pt.kind === 'incense' ? (Math.random() - 0.5) * 2.5 : (Math.random() - 0.5) * 18.0;
+        }
+      }
+      ptPosData[i * 3] = pt.x; ptPosData[i * 3 + 1] = pt.y; ptPosData[i * 3 + 2] = pt.z;
+      ptColData[i * 4] = pt.col[0]; ptColData[i * 4 + 1] = pt.col[1]; ptColData[i * 4 + 2] = pt.col[2]; ptColData[i * 4 + 3] = pt.col[3];
+      ptSizeData[i] = pt.size;
+    }
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.useProgram(ptProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(ptProg, 'uViewProj'), false, vpM);
+
+    const aPtPos = gl.getAttribLocation(ptProg, 'aPos');
+    gl.bindBuffer(gl.ARRAY_BUFFER, ptPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, ptPosData.subarray(0, activePts * 3), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aPtPos);
+    gl.vertexAttribPointer(aPtPos, 3, gl.FLOAT, false, 0, 0);
+
+    const aPtCol = gl.getAttribLocation(ptProg, 'aCol');
+    gl.bindBuffer(gl.ARRAY_BUFFER, ptColBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, ptColData.subarray(0, activePts * 4), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aPtCol);
+    gl.vertexAttribPointer(aPtCol, 4, gl.FLOAT, false, 0, 0);
+
+    const aPtSize = gl.getAttribLocation(ptProg, 'aSize');
+    gl.bindBuffer(gl.ARRAY_BUFFER, ptSizeBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, ptSizeData.subarray(0, activePts), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aPtSize);
+    gl.vertexAttribPointer(aPtSize, 1, gl.FLOAT, false, 0, 0);
+
+    gl.drawArrays(gl.POINTS, 0, activePts);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    requestAnimationFrame(render);
   }
-  requestAnimationFrame(render);
 
-  // --- Graceful 2.5D Canvas Fallback if WebGL unavailable ---
-  function startCanvas2DFallback() {
-    const ctx = canvas.getContext('2d');
-    function draw2D(now) {
-      state.time = now * 0.001;
-      const w = canvas.width = Math.max(1, canvas.clientWidth);
-      const h = canvas.height = Math.max(1, canvas.clientHeight);
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#0a1428');
-      grad.addColorStop(0.55, '#3b1524');
-      grad.addColorStop(1, '#121926');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-
-      const cx = w * 0.5 - state.targetYaw * 90;
-      const cy = h * 0.50;
-      const aura = ctx.createRadialGradient(cx, cy - 30, 8, cx, cy - 30, 195);
-      aura.addColorStop(0, 'rgba(242,214,138,0.78)');
-      aura.addColorStop(0.5, 'rgba(229,124,43,0.26)');
-      aura.addColorStop(1, 'rgba(10,17,32,0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath(); ctx.arc(cx, cy - 30, 195, 0, Math.PI * 2); ctx.fill();
-
-      ctx.fillStyle = '#474046';
-      ctx.fillRect(cx - 135, cy - 170, 32, 300);
-      ctx.fillRect(cx + 103, cy - 170, 32, 300);
-
-      ctx.fillStyle = '#e5be62';
-      ctx.fillRect(cx - 6, cy - 45, 12, 130);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - 125);
-      ctx.quadraticCurveTo(cx + 40, cy - 62, cx, cy - 32);
-      ctx.quadraticCurveTo(cx - 40, cy - 62, cx, cy - 125);
-      ctx.fill();
-
-      requestAnimationFrame(draw2D);
-    }
-    requestAnimationFrame(draw2D);
-  }
+  streamAssets();
+  requestAnimationFrame(frame);
 })();
 </script>
 </body>

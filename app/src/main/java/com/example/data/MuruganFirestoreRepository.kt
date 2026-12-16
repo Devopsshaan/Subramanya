@@ -461,7 +461,7 @@ class MuruganFirestoreRepository(
         val cleanTopic = topic.trim().take(160)
         val cleanSummary = primarySummary.trim().take(1500)
         val cleanCommentary = traditionalCommentary.trim().take(1500)
-        val cleanKeywords = keywords.map { it.trim().lowercase() }.filter { it.length >= 2 }.distinct().take(20)
+        val cleanKeywords = keywords.map { it.trim().lowercase().take(48) }.filter { it.length >= 2 }.distinct().take(15)
 
         if (cleanScripture.isEmpty() || cleanTopic.isEmpty() || cleanSummary.length < 10) {
             return Result.failure(IllegalArgumentException("Scripture name, topic, and summary (10+ chars) are required."))
@@ -843,13 +843,125 @@ class MuruganFirestoreRepository(
         }
     }
 
+    override fun observeLiveChannelStatuses(userId: String): Flow<List<LiveChannelStatusRecord>> = flow {
+        val path = "live_channel_status"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        LiveChannelStatusRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override suspend fun upsertLiveChannelStatus(
+        channelId: String,
+        templeName: String,
+        youtubeChannelId: String,
+        verifiedVideoId: String,
+        status: StreamAvailabilityStatus,
+        scheduledStartNote: String,
+        officialPortalUrl: String
+    ): Result<Unit> {
+        val cleanDocId = channelId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(100)
+        if (cleanDocId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Channel ID is required."))
+        }
+        val cleanVid = YouTubeLiveDiscoveryService.extractYouTubeVideoId(verifiedVideoId).orEmpty()
+        val safeStatus = if (status == StreamAvailabilityStatus.LIVE && cleanVid.isEmpty()) {
+            StreamAvailabilityStatus.SOURCE_UNAVAILABLE
+        } else {
+            status
+        }
+        val docPath = "live_channel_status/$cleanDocId"
+        return try {
+            val uid = requireUserId()
+            db.collection("live_channel_status").document(cleanDocId).set(
+                mapOf(
+                    "templeName" to templeName.trim().ifBlank { cleanDocId }.take(140),
+                    "youtubeChannelId" to youtubeChannelId.trim().take(40),
+                    "verifiedVideoId" to cleanVid,
+                    "status" to safeStatus.name,
+                    "scheduledStartNote" to scheduledStartNote.trim().take(180),
+                    "officialPortalUrl" to officialPortalUrl.trim().take(400),
+                    "verifiedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("VERIFY_STREAM", "LIVE_STREAM", "${templeName.take(80)} -> ${safeStatus.name}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override fun observeAiDailyUsage(userId: String): Flow<List<AiDailyUsageRecord>> = flow {
+        val path = "users/$userId/ai_usage"
+        emitAll(
+            db.collection("users").document(userId).collection("ai_usage")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        AiDailyUsageRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.dayKey }
+                }
+                .catch { error -> rethrowOrLog(error, userId, OperationType.LIST, path) }
+        )
+    }
+
+    override suspend fun recordAiDailyUsage(
+        userId: String,
+        dayKey: String,
+        modelId: String,
+        tokensDelta: Long,
+        costMicrosUsdDelta: Long
+    ): Result<Unit> {
+        val cleanDay = dayKey.trim().take(16)
+        if (cleanDay.isEmpty()) return Result.failure(IllegalArgumentException("Day key required"))
+        val docPath = "users/$userId/ai_usage/$cleanDay"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Refusing cross-user AI usage write." }
+            val docRef = db.collection("users").document(userId).collection("ai_usage").document(cleanDay)
+            val existing = docRef.get().await()
+            val prevReqs = (existing.get("requestCount") as? Number)?.toLong() ?: 0L
+            val prevTokens = (existing.get("estimatedTokens") as? Number)?.toLong() ?: 0L
+            val prevCost = (existing.get("estimatedCostMicrosUsd") as? Number)?.toLong() ?: 0L
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "dayKey" to cleanDay,
+                    "requestCount" to (prevReqs + 1L).coerceAtMost(100L),
+                    "estimatedTokens" to (prevTokens + tokensDelta.coerceAtLeast(1L)).coerceAtMost(500_000L),
+                    "estimatedCostMicrosUsd" to (prevCost + costMicrosUsdDelta.coerceAtLeast(1L)).coerceAtMost(50_000_000L),
+                    "lastModelId" to modelId.take(64),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun deleteAllUserData(userId: String, deleteAuthAccount: Boolean): Result<Unit> {
         val docPath = "users/$userId"
         return try {
             val uid = requireUserId()
             check(uid == userId) { "Refusing cross-user deletion." }
             val userDoc = db.collection("users").document(userId)
-            listOf("journal", "saved_answers", "booking_requests").forEach { sub ->
+            listOf("journal", "saved_answers", "booking_requests", "ai_usage").forEach { sub ->
                 val snap = userDoc.collection(sub).get().await()
                 snap.documents.forEach { it.reference.delete().await() }
             }

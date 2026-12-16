@@ -114,7 +114,14 @@ fun LiveDarshanScreen(
             }
             "Arupadai Veedu" -> channels.filter {
                 it.category.contains("Arupadai", ignoreCase = true) ||
-                    it.id in setOf("palani_live", "tiruchendur_live", "thiruparankundram_live", "swamimalai_live", "thiruthani_live", "pazhamudircholai_live")
+                    it.id in setOf(
+                        "stream_palani",
+                        "stream_tiruchendur",
+                        "stream_thiruparankundram",
+                        "stream_swamimalai",
+                        "stream_thiruthani",
+                        "stream_pazhamudircholai"
+                    )
             }
             else -> channels.filter { it.category == selectedCategory }
         }

@@ -200,9 +200,47 @@ data class AdminAnnouncement(
 data class ServerSubscriptionEntitlement(
     @DocumentId val id: String = "",
     val planId: String = SubscriptionTier.FREE.name,
-    val status: String = "INACTIVE",
+    val productId: String = "",
+    val purchaseType: String = "SUBS",
+    val status: String = "INACTIVE", // ACTIVE, GRACE_PERIOD, CANCELLED_UNTIL_EXPIRY, ON_HOLD, EXPIRED, REVOKED, INACTIVE
     val provider: String = "UNCONFIGURED",
     val verifiedServerSide: Boolean = false,
+    val autoRenewing: Boolean = false,
+    val expiresAtMillis: Long = 0L,
+    val updatedAt: Timestamp? = null
+) {
+    fun isCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!verifiedServerSide) return false
+        val validStatus = status == "ACTIVE" || status == "GRACE_PERIOD" || status == "CANCELLED_UNTIL_EXPIRY"
+        if (!validStatus) return false
+        return expiresAtMillis == 0L || expiresAtMillis > nowMillis
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LiveChannelStatusRecord(
+    @DocumentId val id: String = "",
+    val templeName: String = "",
+    val youtubeChannelId: String = "",
+    val verifiedVideoId: String = "",
+    val status: String = StreamAvailabilityStatus.OFFLINE.name,
+    val scheduledStartNote: String = "",
+    val officialPortalUrl: String = "",
+    val verifiedBy: String = "",
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AiDailyUsageRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dayKey: String = "",
+    val requestCount: Long = 0L,
+    val estimatedTokens: Long = 0L,
+    val estimatedCostMicrosUsd: Long = 0L,
+    val lastModelId: String = "",
     val updatedAt: Timestamp? = null
 )
 
