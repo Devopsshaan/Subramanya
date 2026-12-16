@@ -1,0 +1,6 @@
+{
+  "name": "Murugan Bhakti",
+  "description": "Immersive 3D Hindu devotional universe dedicated to Lord Subramanya Swamy with interactive temple darshan, live streams, Arupadai Veedu pilgrimage, Kanda Sashti Kavasam academy, daily sadhana, devotional cinema, and AI scripture assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

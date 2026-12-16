@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "UserDevotionalProfile": {
+      "title": "User Devotional Profile",
+      "description": "Authenticated devotee profile storing language preference, japa progress, streaks, bookmarks, visited temples, favorites, and sandbox subscription tier.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the devotee"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the devotee"
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["ENGLISH", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM", "HINDI"],
+          "description": "Selected interface and scripture language"
+        },
+        "japaCountTotal": {
+          "type": "integer",
+          "description": "Cumulative japa repetitions completed"
+        },
+        "japaTodayCount": {
+          "type": "integer",
+          "description": "Japa repetitions completed in current session/day"
+        },
+        "japaTarget": {
+          "type": "integer",
+          "description": "Target repetitions per japa session"
+        },
+        "readingStreakDays": {
+          "type": "integer",
+          "description": "Consecutive days of devotional practice"
+        },
+        "reminderEnabled": {
+          "type": "boolean",
+          "description": "Whether daily sadhana reminder is enabled"
+        },
+        "reminderTime": {
+          "type": "string",
+          "description": "Preferred daily reminder time string (HH:mm)"
+        },
+        "subscriptionTier": {
+          "type": "string",
+          "enum": ["FREE", "SANDBOX_PREMIUM"],
+          "description": "Current membership tier (FREE or SANDBOX_PREMIUM)"
+        },
+        "visitedTemples": {
+          "type": "array",
+          "description": "IDs of Arupadai Veedu temples explored (max 20)"
+        },
+        "favoriteStreamIds": {
+          "type": "array",
+          "description": "IDs of favorited temple live darshan streams (max 30)"
+        },
+        "bookmarkedVerseIds": {
+          "type": "array",
+          "description": "IDs of bookmarked Kavasam/Thiruppugazh verses (max 50)"
+        },
+        "kavasamLastVerseIndex": {
+          "type": "integer",
+          "description": "Last read verse index in Kanda Sashti Kavasam"
+        },
+        "watchedVideoIds": {
+          "type": "array",
+          "description": "IDs of devotional cinema videos watched (max 50)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on updates"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "preferredLanguage",
+        "japaCountTotal",
+        "japaTodayCount",
+        "japaTarget",
+        "readingStreakDays",
+        "reminderEnabled",
+        "reminderTime",
+        "subscriptionTier",
+        "visitedTemples",
+        "favoriteStreamIds",
+        "bookmarkedVerseIds",
+        "kavasamLastVerseIndex",
+        "watchedVideoIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DevotionalJournalEntry": {
+      "title": "Devotional Journal Entry",
+      "description": "Personal daily spiritual reflection logged by a devotee.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the journal reflection"
+        },
+        "reflection": {
+          "type": "string",
+          "description": "Personal devotional reflection text"
+        },
+        "mantraTag": {
+          "type": "string",
+          "description": "Associated mantra or temple tag"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "title", "reflection", "mantraTag", "createdAt", "updatedAt"]
+    },
+    "SavedAiAnswer": {
+      "title": "Saved AI Knowledge Answer",
+      "description": "Saved Hindu Knowledge Assistant Q&A response with citations.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "question": {
+          "type": "string",
+          "description": "Devotee question asked to the AI assistant"
+        },
+        "answer": {
+          "type": "string",
+          "description": "Source-grounded response from Firebase AI Logic"
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the Q&A"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "question", "answer", "language", "createdAt", "updatedAt"]
+    },
+    "AdminPublishedContent": {
+      "title": "Admin Published Content",
+      "description": "Administrator-managed temple streams, devotional cinema videos, audio tracks, and verified festivals.",
+      "type": "object",
+      "properties": {
+        "contentType": {
+          "type": "string",
+          "enum": ["LIVE_STREAM", "CINEMA_VIDEO", "FESTIVAL", "AUDIO_TRACK"],
+          "description": "Module destination for published content"
+        },
+        "title": {
+          "type": "string",
+          "description": "Content display title"
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Location, schedule, or short subtitle"
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed devotional description or historical note"
+        },
+        "category": {
+          "type": "string",
+          "description": "Category label"
+        },
+        "language": {
+          "type": "string",
+          "description": "Primary language"
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Official YouTube or authorized temple portal URL"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PUBLISHED", "DRAFT", "OFFLINE", "LIVE"],
+          "description": "Publication and stream status"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["PUBLIC", "ADMIN_ONLY"],
+          "description": "Read visibility enforced by security rules"
+        },
+        "publishedBy": {
+          "type": "string",
+          "description": "Admin UID who created this record"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "contentType",
+        "title",
+        "subtitle",
+        "description",
+        "category",
+        "language",
+        "mediaUrl",
+        "status",
+        "visibility",
+        "publishedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRoleRecord": {
+      "title": "Admin Role Record",
+      "description": "Trusted database record granting admin studio privileges.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN"],
+          "description": "Assigned role"
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserDevotionalProfile" },
+      "description": "Per-user devotional profile and synchronized progress."
+    },
+    "/users/{userId}/journal/{entryId}": {
+      "schema": { "$ref": "#/entities/DevotionalJournalEntry" },
+      "description": "User-scoped devotional journal reflections."
+    },
+    "/users/{userId}/saved_answers/{answerId}": {
+      "schema": { "$ref": "#/entities/SavedAiAnswer" },
+      "description": "User-scoped saved responses from the Hindu Knowledge Assistant."
+    },
+    "/published_content/{contentId}": {
+      "schema": { "$ref": "#/entities/AdminPublishedContent" },
+      "description": "Admin-managed live streams, cinema videos, audio tracks, and festivals."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRoleRecord" },
+      "description": "Trusted admin allowlist (read-only by self, never client-writable)."
+    }
+  }
+}

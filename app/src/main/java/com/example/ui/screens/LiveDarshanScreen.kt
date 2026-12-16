@@ -1,0 +1,480 @@
+package com.example.ui.screens
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.LiveDarshanChannel
+import com.example.data.StreamAvailabilityStatus
+import com.example.ui.theme.AntiqueGold
+import com.example.ui.theme.BrightGold
+import com.example.ui.theme.CarvedGranite
+import com.example.ui.theme.MidnightElevated
+import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.PeacockEmerald
+import com.example.ui.theme.PeacockLight
+import com.example.ui.theme.SanctumMaroon
+import com.example.viewmodel.StreamCheckStatus
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LiveDarshanScreen(
+    channels: List<LiveDarshanChannel>,
+    favoriteStreamIds: List<String>,
+    streamChecks: Map<String, StreamCheckStatus>,
+    onToggleFavorite: (String) -> Unit,
+    onVerifyPortal: (LiveDarshanChannel) -> Unit
+) {
+    val context = LocalContext.current
+    var selectedCategory by remember { mutableStateOf("All") }
+    var embeddedChannel by remember { mutableStateOf<LiveDarshanChannel?>(null) }
+
+    val categories = remember(channels) {
+        listOf("All", "Favourites") + channels.map { it.category }.distinct()
+    }
+
+    val filteredChannels = remember(channels, selectedCategory, favoriteStreamIds) {
+        when (selectedCategory) {
+            "All" -> channels
+            "Favourites" -> channels.filter { it.id in favoriteStreamIds }
+            else -> channels.filter { it.category == selectedCategory }
+        }
+    }
+
+    if (embeddedChannel != null) {
+        val active = embeddedChannel!!
+        BackHandler { embeddedChannel = null }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MidnightNavy)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MidnightElevated)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { embeddedChannel = null }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close Stream Portal",
+                        tint = AntiqueGold
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = active.templeName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = BrightGold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${active.status.badgeText} · Official Authorized Portal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PeacockLight
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.officialChannelUrl)))
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open in Browser or YouTube",
+                        tint = AntiqueGold
+                    )
+                }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        webViewClient = WebViewClient()
+                        loadUrl(active.embedUrl)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightNavy),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Column {
+                Text(
+                    text = "LIVE DARSHAN DIRECTORY",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AntiqueGold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Verified Temple Broadcasts",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = SanctumMaroon.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.8.dp, AntiqueGold.copy(alpha = 0.3f), MaterialTheme.shapes.medium)
+                ) {
+                    Text(
+                        text = "Authenticity Policy: We link directly to official HR&CE temple portals and verified YouTube channels. Offline feeds are clearly marked OFFLINE—recorded videos are never misrepresented as LIVE.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                categories.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SanctumMaroon,
+                            selectedLabelColor = BrightGold,
+                            containerColor = MidnightElevated,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
+            }
+        }
+
+        if (filteredChannels.isEmpty()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MidnightElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FavoriteBorder,
+                            contentDescription = null,
+                            tint = AntiqueGold,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "No favourite temple streams yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold
+                        )
+                        Text(
+                            text = "Tap the heart icon on any temple to pin it here and sync across your devices.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredChannels, key = { it.id }) { channel ->
+                val isFav = channel.id in favoriteStreamIds
+                val checkState = streamChecks[channel.id]
+                LiveDarshanCard(
+                    channel = channel,
+                    isFavorite = isFav,
+                    checkStatus = checkState,
+                    onToggleFavorite = { onToggleFavorite(channel.id) },
+                    onVerify = { onVerifyPortal(channel) },
+                    onOpenInApp = { embeddedChannel = channel },
+                    onOpenYouTube = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(channel.officialChannelUrl))
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveDarshanCard(
+    channel: LiveDarshanChannel,
+    isFavorite: Boolean,
+    checkStatus: StreamCheckStatus?,
+    onToggleFavorite: () -> Unit,
+    onVerify: () -> Unit,
+    onOpenInApp: () -> Unit,
+    onOpenYouTube: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MidnightElevated,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, AntiqueGold.copy(alpha = 0.28f), MaterialTheme.shapes.large)
+            .testTag("darshan_card_${channel.id}")
+    ) {
+        Column {
+            Box(modifier = Modifier.height(148.dp).fillMaxWidth()) {
+                Image(
+                    painter = painterResource(id = channel.thumbnailRes),
+                    contentDescription = channel.templeName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                val badgeBg = when (channel.status) {
+                    StreamAvailabilityStatus.OFFICIAL_CHANNEL -> PeacockEmerald
+                    StreamAvailabilityStatus.OFFLINE -> CarvedGranite
+                    StreamAvailabilityStatus.RECORDED -> SanctumMaroon
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = badgeBg.copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LiveTv,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = channel.status.badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MidnightNavy.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("fav_stream_${channel.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remove from Favourites" else "Add to Favourites",
+                            tint = if (isFavorite) Color(0xFFFF6B6B) else AntiqueGold
+                        )
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = channel.templeName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BrightGold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (channel.adminManaged) {
+                        Icon(
+                            imageVector = Icons.Filled.Verified,
+                            contentDescription = "Admin Verified",
+                            tint = PeacockLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "${channel.location} · ${channel.language}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AntiqueGold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = channel.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = channel.dailySchedule,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (checkStatus != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (checkStatus.reachable == true) PeacockEmerald.copy(alpha = 0.25f) else CarvedGranite,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (checkStatus.checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = AntiqueGold,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = checkStatus.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onOpenInApp,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AntiqueGold,
+                            contentColor = MidnightNavy
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text(
+                            text = if (channel.status == StreamAvailabilityStatus.OFFLINE) "Official Portal" else "Watch Portal",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenYouTube,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.55f)),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("YouTube", color = BrightGold, style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CarvedGranite,
+                        modifier = Modifier.border(1.dp, AntiqueGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    ) {
+                        IconButton(onClick = onVerify) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Verify Portal Status",
+                                tint = AntiqueGold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
