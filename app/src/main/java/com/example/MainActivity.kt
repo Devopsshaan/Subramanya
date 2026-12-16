@@ -6,6 +6,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -52,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -61,10 +65,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -81,6 +85,8 @@ import com.example.data.AppLanguage
 import com.example.data.MuruganFirestoreRepository
 import com.example.data.UserDevotionalProfile
 import com.example.firebase.configureAppCheck
+import com.example.ui.components.SacredAudioVisualizer
+import com.example.ui.components.SacredTabTransition
 import com.example.ui.screens.BhaktiScreen
 import com.example.ui.screens.BhaktiSubTab
 import com.example.ui.screens.ExploreScreen
@@ -182,6 +188,7 @@ private fun AuthenticatedMuruganApp(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val audioEngine = remember(context) { SacredAudioEngine(context) }
+    val audioState by audioEngine.state.collectAsState()
     DisposableEffect(audioEngine) {
         onDispose { audioEngine.release() }
     }
@@ -212,8 +219,11 @@ private fun AuthenticatedMuruganApp(
     val profileState by mainViewModel.profileState.collectAsStateWithLifecycle()
     val journalState by mainViewModel.journalState.collectAsStateWithLifecycle()
     val savedAnswersState by mainViewModel.savedAnswersState.collectAsStateWithLifecycle()
+    val bookingRequestsState by mainViewModel.bookingRequestsState.collectAsStateWithLifecycle()
     val publicContent by mainViewModel.publicPublishedContent.collectAsStateWithLifecycle()
     val adminContentState by mainViewModel.adminContentState.collectAsStateWithLifecycle()
+    val adminAuditLogs by mainViewModel.adminAuditLogsState.collectAsStateWithLifecycle()
+    val isAdmin by mainViewModel.isAdmin.collectAsStateWithLifecycle()
     val streamChecks by mainViewModel.streamChecks.collectAsStateWithLifecycle()
     val statusBanner by mainViewModel.statusBanner.collectAsStateWithLifecycle()
 
@@ -244,6 +254,7 @@ private fun AuthenticatedMuruganApp(
     if (showVirtualTemple) {
         VirtualTempleScreen(
             audioEngine = audioEngine,
+            reducedMotion = activeProfile.reducedMotionEnabled,
             onBack = { showVirtualTemple = false },
             onStartJourney = {
                 showVirtualTemple = false
@@ -266,37 +277,81 @@ private fun AuthenticatedMuruganApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MidnightSurface,
-                        contentColor = AntiqueGold
-                    ) {
-                        MainDestination.entries.forEach { dest ->
-                            val selected = currentTab == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = dest },
-                                icon = {
+                Column {
+                    // Persistent Mini Audio Player Bar when chanting or tanpura drone is active
+                    if (audioState.isPlaying || audioState.droneActive) {
+                        Surface(
+                            color = SanctumMaroon,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.8.dp, AntiqueGold.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SacredAudioVisualizer(
+                                    isPlaying = true,
+                                    reducedMotion = activeProfile.reducedMotionEnabled,
+                                    barCount = 5
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = audioState.activeTitle.ifBlank { "Sacred Tanpura Drone" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrightGold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { audioEngine.stopAll() },
+                                    modifier = Modifier.testTag("mini_audio_stop_button")
+                                ) {
                                     Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = "Stop Sacred Audio",
+                                        tint = AntiqueGold
                                     )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.label,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = BrightGold,
-                                    selectedTextColor = BrightGold,
-                                    indicatorColor = SanctumMaroon,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
-                            )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MidnightSurface,
+                            contentColor = AntiqueGold
+                        ) {
+                            MainDestination.entries.forEach { dest ->
+                                val selected = currentTab == dest
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = dest },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = dest.label,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = BrightGold,
+                                        selectedTextColor = BrightGold,
+                                        indicatorColor = SanctumMaroon,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
@@ -354,114 +409,130 @@ private fun AuthenticatedMuruganApp(
                             }
                         }
                     } else {
-                        when (currentTab) {
-                            MainDestination.HOME -> HomeScreen(
-                                profile = activeProfile,
-                                publishedContent = publicContent,
-                                audioEngine = audioEngine,
-                                onEnterVirtualTemple = { showVirtualTemple = true },
-                                onOpenLiveDarshan = { currentTab = MainDestination.LIVE },
-                                onOpenArupadaiVeedu = { templeId ->
-                                    exploreInitialTab = ExploreSubTab.ARUPADAI
-                                    exploreInitialTempleId = templeId
-                                    currentTab = MainDestination.EXPLORE
-                                },
-                                onOpenCinema = {
-                                    exploreInitialTab = ExploreSubTab.CINEMA
-                                    exploreInitialTempleId = null
-                                    currentTab = MainDestination.EXPLORE
-                                },
-                                onOpenFestivals = {
-                                    exploreInitialTab = ExploreSubTab.FESTIVALS
-                                    exploreInitialTempleId = null
-                                    currentTab = MainDestination.EXPLORE
-                                },
-                                onOpenKavasam = {
-                                    bhaktiInitialTab = BhaktiSubTab.KAVASAM
-                                    currentTab = MainDestination.BHAKTI
-                                },
-                                onOpenSadhana = {
-                                    bhaktiInitialTab = BhaktiSubTab.SADHANA
-                                    currentTab = MainDestination.BHAKTI
-                                },
-                                onOpenAiAssistant = {
-                                    bhaktiInitialTab = BhaktiSubTab.AI_GUIDE
-                                    currentTab = MainDestination.BHAKTI
-                                },
-                                onOpenProfile = { currentTab = MainDestination.PROFILE },
-                                onOpenLanguagePicker = { showLanguageDialog = true }
-                            )
+                        SacredTabTransition(
+                            targetState = currentTab,
+                            reducedMotion = activeProfile.reducedMotionEnabled
+                        ) { destination ->
+                            when (destination) {
+                                MainDestination.HOME -> HomeScreen(
+                                    profile = activeProfile,
+                                    publishedContent = publicContent,
+                                    recommendedCinema = mainViewModel.recommendedCinema(activeProfile),
+                                    audioEngine = audioEngine,
+                                    onEnterVirtualTemple = { showVirtualTemple = true },
+                                    onOpenLiveDarshan = { currentTab = MainDestination.LIVE },
+                                    onOpenArupadaiVeedu = { templeId ->
+                                        exploreInitialTab = ExploreSubTab.ARUPADAI
+                                        exploreInitialTempleId = templeId
+                                        currentTab = MainDestination.EXPLORE
+                                    },
+                                    onOpenCinema = {
+                                        exploreInitialTab = ExploreSubTab.CINEMA
+                                        exploreInitialTempleId = null
+                                        currentTab = MainDestination.EXPLORE
+                                    },
+                                    onOpenFestivals = {
+                                        exploreInitialTab = ExploreSubTab.FESTIVALS
+                                        exploreInitialTempleId = null
+                                        currentTab = MainDestination.EXPLORE
+                                    },
+                                    onOpenKavasam = {
+                                        bhaktiInitialTab = BhaktiSubTab.KAVASAM
+                                        currentTab = MainDestination.BHAKTI
+                                    },
+                                    onOpenSadhana = {
+                                        bhaktiInitialTab = BhaktiSubTab.SADHANA
+                                        currentTab = MainDestination.BHAKTI
+                                    },
+                                    onOpenAiAssistant = {
+                                        bhaktiInitialTab = BhaktiSubTab.AI_GUIDE
+                                        currentTab = MainDestination.BHAKTI
+                                    },
+                                    onOpenProfile = { currentTab = MainDestination.PROFILE },
+                                    onOpenLanguagePicker = { showLanguageDialog = true }
+                                )
 
-                            MainDestination.LIVE -> LiveDarshanScreen(
-                                channels = mainViewModel.mergedLiveChannels(publicContent),
-                                favoriteStreamIds = activeProfile.favoriteStreamIds,
-                                streamChecks = streamChecks,
-                                onToggleFavorite = mainViewModel::toggleFavoriteStream,
-                                onVerifyPortal = mainViewModel::verifyStreamPortal
-                            )
+                                MainDestination.LIVE -> LiveDarshanScreen(
+                                    channels = mainViewModel.mergedLiveChannels(publicContent),
+                                    favoriteStreamIds = activeProfile.favoriteStreamIds,
+                                    streamChecks = streamChecks,
+                                    onToggleFavorite = mainViewModel::toggleFavoriteStream,
+                                    onVerifyPortal = mainViewModel::verifyStreamPortal
+                                )
 
-                            MainDestination.EXPLORE -> ExploreScreen(
-                                initialTab = exploreInitialTab,
-                                initialTempleId = exploreInitialTempleId,
-                                profile = activeProfile,
-                                publishedContent = publicContent,
-                                onToggleTempleVisited = mainViewModel::toggleTempleVisited,
-                                onMarkVideoWatched = mainViewModel::markVideoWatched,
-                                onEnterVirtualTemple = { showVirtualTemple = true },
-                                onOpenLiveDarshan = { currentTab = MainDestination.LIVE }
-                            )
+                                MainDestination.EXPLORE -> ExploreScreen(
+                                    initialTab = exploreInitialTab,
+                                    initialTempleId = exploreInitialTempleId,
+                                    profile = activeProfile,
+                                    publishedContent = publicContent,
+                                    bookingRequestsState = bookingRequestsState,
+                                    onToggleTempleVisited = mainViewModel::toggleTempleVisited,
+                                    onMarkVideoWatched = mainViewModel::markVideoWatched,
+                                    onCreateBookingRequest = mainViewModel::createBookingRequest,
+                                    onCancelBookingRequest = mainViewModel::cancelBookingRequest,
+                                    onEnterVirtualTemple = { showVirtualTemple = true },
+                                    onOpenLiveDarshan = { currentTab = MainDestination.LIVE }
+                                )
 
-                            MainDestination.BHAKTI -> BhaktiScreen(
-                                initialTab = bhaktiInitialTab,
-                                profile = activeProfile,
-                                journalState = journalState,
-                                audioEngine = audioEngine,
-                                aiViewModel = aiViewModel,
-                                onSelectLanguage = mainViewModel::setLanguage,
-                                onToggleVerseBookmark = mainViewModel::toggleVerseBookmark,
-                                onSaveKavasamProgress = mainViewModel::saveKavasamProgress,
-                                onIncrementJapa = { mainViewModel.incrementJapa(1L) },
-                                onResetTodayJapa = mainViewModel::resetTodayJapa,
-                                onSetJapaTarget = mainViewModel::setJapaTarget,
-                                onUpdateReminder = mainViewModel::updateReminder,
-                                onAddJournal = mainViewModel::addJournalEntry,
-                                onDeleteJournal = mainViewModel::deleteJournalEntry,
-                                onSaveAiAnswer = mainViewModel::saveAiAnswer
-                            )
+                                MainDestination.BHAKTI -> BhaktiScreen(
+                                    initialTab = bhaktiInitialTab,
+                                    profile = activeProfile,
+                                    journalState = journalState,
+                                    audioEngine = audioEngine,
+                                    aiViewModel = aiViewModel,
+                                    onSelectLanguage = mainViewModel::setLanguage,
+                                    onToggleVerseBookmark = mainViewModel::toggleVerseBookmark,
+                                    onSaveKavasamProgress = mainViewModel::saveKavasamProgress,
+                                    onIncrementJapa = { mainViewModel.incrementJapa(1L) },
+                                    onResetTodayJapa = mainViewModel::resetTodayJapa,
+                                    onSetJapaTarget = mainViewModel::setJapaTarget,
+                                    onUpdateReminder = mainViewModel::updateReminder,
+                                    onAddJournal = mainViewModel::addJournalEntry,
+                                    onDeleteJournal = mainViewModel::deleteJournalEntry,
+                                    onSaveAiAnswer = mainViewModel::saveAiAnswer
+                                )
 
-                            MainDestination.PROFILE -> ProfileScreen(
-                                isGuestMode = isGuestMode,
-                                userEmail = userEmail,
-                                isAdmin = mainViewModel.isAdmin,
-                                profile = activeProfile,
-                                savedAnswersState = savedAnswersState,
-                                adminContentState = adminContentState,
-                                onSelectLanguage = mainViewModel::setLanguage,
-                                onUpdateSubscription = mainViewModel::updateSubscriptionTier,
-                                onDeleteSavedAnswer = mainViewModel::deleteSavedAnswer,
-                                onPublishAdminContent = mainViewModel::publishAdminContent,
-                                onToggleAdminVisibility = mainViewModel::toggleAdminContentVisibility,
-                                onDeleteAdminContent = mainViewModel::deleteAdminContent,
-                                onSignInWithGoogle = {
-                                    onGoogleSignInClicked(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        onAuthSuccess = { /* AuthStateListener switches to cloud profile */ },
-                                        onAuthError = { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        },
-                                        scope = scope
-                                    )
-                                },
-                                onSignOut = {
-                                    audioEngine.stopAll()
-                                    if (isGuestMode) {
-                                        onExitGuestMode()
-                                    } else {
-                                        signOutUser(credentialManager, scope)
+                                MainDestination.PROFILE -> ProfileScreen(
+                                    isGuestMode = isGuestMode,
+                                    userEmail = userEmail,
+                                    isAdmin = isAdmin,
+                                    profile = activeProfile,
+                                    billingGateway = mainViewModel.billingGateway,
+                                    savedAnswersState = savedAnswersState,
+                                    adminContentState = adminContentState,
+                                    adminAuditLogs = adminAuditLogs,
+                                    aiViewModel = aiViewModel,
+                                    onSelectLanguage = mainViewModel::setLanguage,
+                                    onSetPersonalization = mainViewModel::setPersonalizationEnabled,
+                                    onSetReducedMotion = mainViewModel::setReducedMotionEnabled,
+                                    onDeleteAllUserData = { mainViewModel.deleteAllMyData() },
+                                    onUpdateSubscription = mainViewModel::updateSubscriptionTier,
+                                    onDeleteSavedAnswer = mainViewModel::deleteSavedAnswer,
+                                    onPublishAdminContent = mainViewModel::publishAdminContent,
+                                    onApproveAdminContent = mainViewModel::approveAdminContent,
+                                    onToggleAdminVisibility = mainViewModel::toggleAdminContentVisibility,
+                                    onDeleteAdminContent = mainViewModel::deleteAdminContent,
+                                    onSignInWithGoogle = {
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = { /* AuthStateListener switches to cloud profile */ },
+                                            onAuthError = { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            },
+                                            scope = scope
+                                        )
+                                    },
+                                    onSignOut = {
+                                        audioEngine.stopAll()
+                                        if (isGuestMode) {
+                                            onExitGuestMode()
+                                        } else {
+                                            signOutUser(credentialManager, scope)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }

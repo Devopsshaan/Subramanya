@@ -2,7 +2,7 @@
   "entities": {
     "UserDevotionalProfile": {
       "title": "User Devotional Profile",
-      "description": "Authenticated devotee profile storing language preference, japa progress, streaks, bookmarks, visited temples, favorites, and sandbox subscription tier.",
+      "description": "Authenticated devotee profile storing language preference, japa progress, streaks, bookmarks, visited temples, favorites, privacy/accessibility toggles, and sandbox subscription tier.",
       "type": "object",
       "properties": {
         "userId": {
@@ -47,6 +47,14 @@
           "enum": ["FREE", "SANDBOX_PREMIUM"],
           "description": "Current membership tier (FREE or SANDBOX_PREMIUM)"
         },
+        "personalizationEnabled": {
+          "type": "boolean",
+          "description": "Whether personalized devotional recommendations are enabled"
+        },
+        "reducedMotionEnabled": {
+          "type": "boolean",
+          "description": "Whether reduced motion accessibility mode is active"
+        },
         "visitedTemples": {
           "type": "array",
           "description": "IDs of Arupadai Veedu temples explored (max 20)"
@@ -57,7 +65,7 @@
         },
         "bookmarkedVerseIds": {
           "type": "array",
-          "description": "IDs of bookmarked Kavasam/Thiruppugazh verses (max 50)"
+          "description": "IDs of bookmarked Kavasam/Thiruppugazh/Bhujangam/Tirumurugatruppadai verses (max 50)"
         },
         "kavasamLastVerseIndex": {
           "type": "integer",
@@ -89,6 +97,8 @@
         "reminderEnabled",
         "reminderTime",
         "subscriptionTier",
+        "personalizationEnabled",
+        "reducedMotionEnabled",
         "visitedTemples",
         "favoriteStreamIds",
         "bookmarkedVerseIds",
@@ -103,32 +113,12 @@
       "description": "Personal daily spiritual reflection logged by a devotee.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID"
-        },
-        "title": {
-          "type": "string",
-          "description": "Title of the journal reflection"
-        },
-        "reflection": {
-          "type": "string",
-          "description": "Personal devotional reflection text"
-        },
-        "mantraTag": {
-          "type": "string",
-          "description": "Associated mantra or temple tag"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
-        }
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Title of the journal reflection" },
+        "reflection": { "type": "string", "description": "Personal devotional reflection text" },
+        "mantraTag": { "type": "string", "description": "Associated mantra or temple tag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "title", "reflection", "mantraTag", "createdAt", "updatedAt"]
     },
@@ -137,69 +127,68 @@
       "description": "Saved Hindu Knowledge Assistant Q&A response with citations.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID"
-        },
-        "question": {
-          "type": "string",
-          "description": "Devotee question asked to the AI assistant"
-        },
-        "answer": {
-          "type": "string",
-          "description": "Source-grounded response from Firebase AI Logic"
-        },
-        "language": {
-          "type": "string",
-          "description": "Language of the Q&A"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
-        }
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "question": { "type": "string", "description": "Devotee question asked to the AI assistant" },
+        "answer": { "type": "string", "description": "Source-grounded response from Firebase AI Logic" },
+        "language": { "type": "string", "description": "Language of the Q&A" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "question", "answer", "language", "createdAt", "updatedAt"]
     },
+    "SevaBookingRequest": {
+      "title": "Seva Sankalpam Draft Request",
+      "description": "Transparent devotee-prepared sankalpam draft (Name, Gotra, Nakshatra, date) for handoff to an official temple HR&CE booking portal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "templeId": { "type": "string", "description": "Temple catalog identifier" },
+        "templeName": { "type": "string", "description": "Temple name" },
+        "sevaName": { "type": "string", "description": "Requested seva or archana label" },
+        "devoteeName": { "type": "string", "description": "Devotee sankalpam name" },
+        "gotra": { "type": "string", "description": "Optional gotra" },
+        "nakshatra": { "type": "string", "description": "Optional birth star / nakshatra" },
+        "preferredDate": { "type": "string", "description": "Preferred observance date" },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT_PENDING_PORTAL"],
+          "description": "Always DRAFT_PENDING_PORTAL until completed directly on the official temple portal"
+        },
+        "officialPortalUrl": { "type": "string", "description": "Verified official temple booking portal URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId",
+        "templeId",
+        "templeName",
+        "sevaName",
+        "devoteeName",
+        "gotra",
+        "nakshatra",
+        "preferredDate",
+        "status",
+        "officialPortalUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminPublishedContent": {
       "title": "Admin Published Content",
-      "description": "Administrator-managed temple streams, devotional cinema videos, audio tracks, and verified festivals.",
+      "description": "Administrator-managed temple streams, devotional cinema videos, audio tracks, scriptures, temples, and verified festivals with mandatory human approval gate for AI-assisted drafts.",
       "type": "object",
       "properties": {
         "contentType": {
           "type": "string",
-          "enum": ["LIVE_STREAM", "CINEMA_VIDEO", "FESTIVAL", "AUDIO_TRACK"],
+          "enum": ["LIVE_STREAM", "CINEMA_VIDEO", "FESTIVAL", "AUDIO_TRACK", "SCRIPTURE", "TEMPLE"],
           "description": "Module destination for published content"
         },
-        "title": {
-          "type": "string",
-          "description": "Content display title"
-        },
-        "subtitle": {
-          "type": "string",
-          "description": "Location, schedule, or short subtitle"
-        },
-        "description": {
-          "type": "string",
-          "description": "Detailed devotional description or historical note"
-        },
-        "category": {
-          "type": "string",
-          "description": "Category label"
-        },
-        "language": {
-          "type": "string",
-          "description": "Primary language"
-        },
-        "mediaUrl": {
-          "type": "string",
-          "description": "Official YouTube or authorized temple portal URL"
-        },
+        "title": { "type": "string", "description": "Content display title" },
+        "subtitle": { "type": "string", "description": "Location, schedule, or short subtitle" },
+        "description": { "type": "string", "description": "Detailed devotional description or historical note" },
+        "category": { "type": "string", "description": "Category label" },
+        "language": { "type": "string", "description": "Primary language" },
+        "mediaUrl": { "type": "string", "description": "Official YouTube or authorized temple portal URL" },
         "status": {
           "type": "string",
           "enum": ["PUBLISHED", "DRAFT", "OFFLINE", "LIVE"],
@@ -210,20 +199,18 @@
           "enum": ["PUBLIC", "ADMIN_ONLY"],
           "description": "Read visibility enforced by security rules"
         },
-        "publishedBy": {
+        "approvalStatus": {
           "type": "string",
-          "description": "Admin UID who created this record"
+          "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"],
+          "description": "Editorial review status; PUBLIC visibility requires APPROVED"
         },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        "aiAssisted": {
+          "type": "boolean",
+          "description": "True when generated with Admin AI Editorial Drafter; forces PENDING_REVIEW on create"
         },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()"
-        }
+        "publishedBy": { "type": "string", "description": "Admin UID who created this record" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": [
         "contentType",
@@ -235,21 +222,32 @@
         "mediaUrl",
         "status",
         "visibility",
+        "approvalStatus",
+        "aiAssisted",
         "publishedBy",
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminAuditLog": {
+      "title": "Immutable Admin Audit Log",
+      "description": "Append-only governance log recording admin editorial create, approval, update, and delete actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "description": "Firebase Auth UID of the acting administrator" },
+        "action": { "type": "string", "description": "Action identifier (e.g. CREATE_AI_DRAFT, APPROVE_PUBLISH, DELETE_CONTENT)" },
+        "targetType": { "type": "string", "description": "Target content type" },
+        "targetTitle": { "type": "string", "description": "Target content title or document ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["actorUid", "action", "targetType", "targetTitle", "createdAt"]
     },
     "AdminRoleRecord": {
       "title": "Admin Role Record",
       "description": "Trusted database record granting admin studio privileges.",
       "type": "object",
       "properties": {
-        "role": {
-          "type": "string",
-          "enum": ["ADMIN"],
-          "description": "Assigned role"
-        }
+        "role": { "type": "string", "enum": ["ADMIN"], "description": "Assigned role" }
       },
       "required": ["role"]
     }
@@ -267,9 +265,17 @@
       "schema": { "$ref": "#/entities/SavedAiAnswer" },
       "description": "User-scoped saved responses from the Hindu Knowledge Assistant."
     },
+    "/users/{userId}/booking_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/SevaBookingRequest" },
+      "description": "User-scoped Seva sankalpam drafts awaiting official temple portal completion."
+    },
     "/published_content/{contentId}": {
       "schema": { "$ref": "#/entities/AdminPublishedContent" },
-      "description": "Admin-managed live streams, cinema videos, audio tracks, and festivals."
+      "description": "Admin-managed live streams, cinema videos, audio tracks, scriptures, temples, and festivals."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Append-only admin audit trail (immutable after creation)."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRoleRecord" },

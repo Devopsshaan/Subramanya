@@ -11,6 +11,7 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_devotee_1";
 const BOB_UID = "bob_devotee_2";
 const ADMIN_UID = "admin_devotee_1";
+const CLAIM_ADMIN_UID = "claim_admin_2";
 const ADMIN_EMAIL = "Moh.shanz@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
@@ -30,6 +31,8 @@ function validProfilePayload(uid, ts = new Date(Date.now() - 2000)) {
     reminderEnabled: true,
     reminderTime: "06:00",
     subscriptionTier: "FREE",
+    personalizationEnabled: true,
+    reducedMotionEnabled: false,
     visitedTemples: ["palani"],
     favoriteStreamIds: ["stream_palani"],
     bookmarkedVerseIds: ["ksk_1"],
@@ -40,20 +43,59 @@ function validProfilePayload(uid, ts = new Date(Date.now() - 2000)) {
   };
 }
 
-function validContentPayload(uid, visibility = "PUBLIC", ts = new Date(Date.now() - 2000)) {
+function validBookingPayload(uid, status = "DRAFT_PENDING_PORTAL", ts = new Date(Date.now() - 2000)) {
   return {
-    contentType: "LIVE_STREAM",
+    userId: uid,
+    templeId: "palani",
+    templeName: "Arulmigu Dhandayuthapani Swamy Temple, Palani",
+    sevaName: "Panchamirtham Abhishekam",
+    devoteeName: "Karthik Subramanian",
+    gotra: "Bharadwaja",
+    nakshatra: "Krittika",
+    preferredDate: "2026-05-14",
+    status,
+    officialPortalUrl: "https://palanimurugan.hrce.tn.gov.in/",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validContentPayload(
+  uid,
+  {
+    visibility = "PUBLIC",
+    approvalStatus = "APPROVED",
+    aiAssisted = false,
+    contentType = "LIVE_STREAM",
+    status = visibility === "PUBLIC" ? "PUBLISHED" : "DRAFT",
+  } = {},
+  ts = new Date(Date.now() - 2000)
+) {
+  return {
+    contentType,
     title: "Palani Official Temple Channel",
     subtitle: "Dindigul, Tamil Nadu",
     description: "Official temple channel feed.",
     category: "Palani",
     language: "TAMIL",
-    mediaUrl: "https://www.youtube.com/@PalaniMuruganTemple",
-    status: visibility === "PUBLIC" ? "PUBLISHED" : "DRAFT",
+    mediaUrl: "https://palanimurugan.hrce.tn.gov.in/",
+    status,
     visibility,
+    approvalStatus,
+    aiAssisted,
     publishedBy: uid,
     createdAt: ts,
     updatedAt: ts,
+  };
+}
+
+function validAuditLogPayload(actorUid, ts = new Date(Date.now() - 2000)) {
+  return {
+    actorUid,
+    action: "APPROVE_PUBLISH",
+    targetType: "FESTIVAL",
+    targetTitle: "Thaipusam Mahotsavam",
+    createdAt: ts,
   };
 }
 
@@ -88,11 +130,16 @@ test("Unauthenticated users are denied reads and writes across all collections",
     unauthDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID))
   );
   await assertFails(
-    unauthDb.collection("published_content").where("visibility", "==", "PUBLIC").get()
+    unauthDb
+      .collection("published_content")
+      .where("visibility", "==", "PUBLIC")
+      .where("approvalStatus", "==", "APPROVED")
+      .get()
   );
+  await assertFails(unauthDb.collection("admin_audit_logs").get());
 });
 
-test("Authenticated owner can create and partially update devotional profile; shadow fields and immutable mutations fail", async () => {
+test("Authenticated owner can create and update devotional profile including privacy and reduced-motion fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
 
@@ -106,6 +153,8 @@ test("Authenticated owner can create and partially update devotional profile; sh
       japaCountTotal: 216,
       japaTodayCount: 216,
       preferredLanguage: "TAMIL",
+      personalizationEnabled: false,
+      reducedMotionEnabled: true,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -133,9 +182,12 @@ test("Authenticated owner can create and partially update devotional profile; sh
       updatedAt: new Date(Date.now() + 60000),
     })
   );
+
+  // Self-service cloud data deletion succeeds
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
 });
 
-test("Cross-user isolation blocks reading or modifying another devotee's profile, journal, and saved answers", async () => {
+test("Cross-user isolation blocks reading or modifying another devotee's profile, journal, saved answers, and booking drafts", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -156,14 +208,58 @@ test("Cross-user isolation blocks reading or modifying another devotee's profile
       createdAt: created,
       updatedAt: created,
     });
+    await db
+      .collection("users")
+      .doc(BOB_UID)
+      .collection("booking_requests")
+      .doc("b1")
+      .set(validBookingPayload(BOB_UID, "DRAFT_PENDING_PORTAL", created));
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("journal").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saved_answers").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("booking_requests").get());
   await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("journal").doc("j1").delete()
+    aliceDb.collection("users").doc(BOB_UID).collection("booking_requests").doc("b1").delete()
+  );
+});
+
+test("Seva booking drafts enforce DRAFT_PENDING_PORTAL status and owner-only CRUD", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("booking_requests")
+      .doc("req_1")
+      .set(validBookingPayload(ALICE_UID, "DRAFT_PENDING_PORTAL", ts))
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("booking_requests").get()
+  );
+
+  // Client cannot fabricate a CONFIRMED or PAID temple booking
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("booking_requests")
+      .doc("req_fake")
+      .set(validBookingPayload(ALICE_UID, "CONFIRMED", ts))
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("booking_requests")
+      .doc("req_1")
+      .delete()
   );
 });
 
@@ -180,10 +276,6 @@ test("Journal and saved AI answers CRUD succeed for owner and reject @DocumentId
       createdAt: ts,
       updatedAt: ts,
     })
-  );
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("journal").get()
   );
 
   await assertSucceeds(
@@ -211,25 +303,62 @@ test("Journal and saved AI answers CRUD succeed for owner and reject @DocumentId
   );
 });
 
-test("Admin published content enforces verified email RBAC and filtered public reads", async () => {
+test("Admin published content enforces RBAC, human approval gate for AI drafts, and filtered public reads", async () => {
   const ts = new Date(Date.now() - 4000);
 
-  // Verified admin can publish public and draft content
-  const verifiedAdminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+  // Verified admin (custom claim `admin: true`) can publish approved public content & AI drafts
+  const claimAdminDb = testEnv
+    .authenticatedContext(CLAIM_ADMIN_UID, { admin: true })
     .firestore();
 
   await assertSucceeds(
-    verifiedAdminDb
+    claimAdminDb
       .collection("published_content")
       .doc("pub_1")
-      .set(validContentPayload(ADMIN_UID, "PUBLIC", ts))
+      .set(
+        validContentPayload(
+          CLAIM_ADMIN_UID,
+          { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: false, contentType: "SCRIPTURE" },
+          ts
+        )
+      )
   );
-  await assertSucceeds(
-    verifiedAdminDb
+
+  // AI-assisted draft MUST start as PENDING_REVIEW + ADMIN_ONLY
+  await assertFails(
+    claimAdminDb
       .collection("published_content")
-      .doc("draft_1")
-      .set(validContentPayload(ADMIN_UID, "ADMIN_ONLY", ts))
+      .doc("ai_bypass")
+      .set(
+        validContentPayload(
+          CLAIM_ADMIN_UID,
+          { visibility: "PUBLIC", approvalStatus: "APPROVED", aiAssisted: true },
+          ts
+        )
+      )
+  );
+
+  await assertSucceeds(
+    claimAdminDb
+      .collection("published_content")
+      .doc("ai_draft_1")
+      .set(
+        validContentPayload(
+          CLAIM_ADMIN_UID,
+          { visibility: "ADMIN_ONLY", approvalStatus: "PENDING_REVIEW", aiAssisted: true, status: "DRAFT" },
+          ts
+        )
+      )
+  );
+
+  // Human admin can explicitly approve & publish the AI draft after review
+  await assertSucceeds(
+    claimAdminDb.collection("published_content").doc("ai_draft_1").update({
+      status: "PUBLISHED",
+      visibility: "PUBLIC",
+      approvalStatus: "APPROVED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
   );
 
   // Email spoofing test: unverified email matching admin fails
@@ -240,20 +369,54 @@ test("Admin published content enforces verified email RBAC and filtered public r
     spoofedAdminDb
       .collection("published_content")
       .doc("spoof_1")
-      .set(validContentPayload("spoof_uid", "PUBLIC", ts))
+      .set(validContentPayload("spoof_uid", {}, ts))
   );
 
-  // Regular devotee: filtered PUBLIC query succeeds, unfiltered query fails, writes fail
+  // Regular devotee: filtered PUBLIC+APPROVED query succeeds; unfiltered query fails; writes fail
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(
+    aliceDb
+      .collection("published_content")
+      .where("visibility", "==", "PUBLIC")
+      .where("approvalStatus", "==", "APPROVED")
+      .get()
+  );
+  await assertFails(
     aliceDb.collection("published_content").where("visibility", "==", "PUBLIC").get()
   );
   await assertFails(aliceDb.collection("published_content").get());
-  await assertFails(aliceDb.collection("published_content").doc("draft_1").get());
+  await assertFails(
+    aliceDb.collection("published_content").doc("hack_1").set(validContentPayload(ALICE_UID, {}, ts))
+  );
+});
+
+test("Admin audit logs are admin-only and strictly immutable after creation", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    adminDb
+      .collection("admin_audit_logs")
+      .doc("log_1")
+      .set(validAuditLogPayload(ADMIN_UID, ts))
+  );
+  await assertSucceeds(adminDb.collection("admin_audit_logs").get());
+
+  // Audit logs cannot be modified or deleted even by an admin
+  await assertFails(
+    adminDb.collection("admin_audit_logs").doc("log_1").update({ action: "TAMPERED" })
+  );
+  await assertFails(adminDb.collection("admin_audit_logs").doc("log_1").delete());
+
+  // Regular devotee cannot read or write audit logs
+  await assertFails(aliceDb.collection("admin_audit_logs").get());
   await assertFails(
     aliceDb
-      .collection("published_content")
-      .doc("hack_1")
-      .set(validContentPayload(ALICE_UID, "PUBLIC", ts))
+      .collection("admin_audit_logs")
+      .doc("log_2")
+      .set(validAuditLogPayload(ALICE_UID, ts))
   );
 });

@@ -3,7 +3,9 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdminContentType
 import com.example.data.AppLanguage
+import com.example.data.HinduKnowledgeCorpus
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -43,11 +45,33 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded"
 )
 
+enum class AiStudyMode(val label: String, val hint: String) {
+    ASK("Ask", "Ask about Murugan, Gita, Puranas, temples, or dharma..."),
+    EXPLAIN_VERSE("Explain Verse", "Paste a Tamil/Sanskrit verse or hymn line to explain..."),
+    LEARNING_PLAN("Study Plan", "Topic for a 7-day devotional study plan (e.g., Skanda Purana)..."),
+    QUIZ("Quiz Me", "Topic for a 3-question respectful scripture quiz..."),
+    SUMMARIZE("Summarize", "Scripture, festival, or saint life to summarize...")
+}
+
+enum class AiModelPreference(val label: String, val modelId: String, val level: ThinkingLevel) {
+    DEEP_PRO("Scholarly (Pro)", "gemini-4-hydrogen", ThinkingLevel.LOW),
+    FAST_FLASH("Swift (Flash)", "gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+}
+
 data class ChatTurn(
     val id: String,
     val isUser: Boolean,
     val text: String,
-    val questionForSave: String = ""
+    val questionForSave: String = "",
+    val modeLabel: String = AiStudyMode.ASK.label,
+    val retrievedSources: List<String> = emptyList()
+)
+
+data class AdminAiDraft(
+    val title: String,
+    val subtitle: String,
+    val description: String,
+    val category: String
 )
 
 sealed interface AiAssistantUiState {
@@ -57,21 +81,31 @@ sealed interface AiAssistantUiState {
     data class Error(val message: String) : AiAssistantUiState
 }
 
+sealed interface AdminDraftUiState {
+    data object Idle : AdminDraftUiState
+    data object Loading : AdminDraftUiState
+    data class Ready(val draft: AdminAiDraft) : AdminDraftUiState
+    data class Error(val message: String) : AdminDraftUiState
+}
+
 class HinduAiAssistantViewModel : ViewModel() {
 
     private val sharedSystemInstruction: Content = content {
         text(
             """
-            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti devotional application.
-            Your specialty is Lord Subramanya Swamy (Murugan / Skanda / Kartikeya), the Six Arupadai Veedu abodes, Kanda Sashti Kavasam, Thiruppugazh, Skanda Purana, Tirumurugatruppadai, Subramanya Bhujangam, and broader Hindu philosophy and festivals.
+            You are a deeply respectful, scholarly Hindu Knowledge Assistant within the Murugan Bhakti 3.0 devotional application.
+            Your domain covers Lord Subramanya Swamy (Murugan / Skanda / Kartikeya), the Six Arupadai Veedu, Kanda Sashti Kavasam, Thiruppugazh, Subramanya Bhujangam, Tirumurugatruppadai, Skanda Purana, Bhagavad Gita, Ramayana, Mahabharata, Shiva Purana, Bhagavata Purana, and Hindu festivals.
 
-            Strict guidelines:
-            1. Ground every answer in authentic Hindu primary texts and living traditions (e.g., Skanda Purana, Sangam Tirumurugatruppadai by Nakkeerar, Arunagirinathar's Thiruppugazh, Devaraya Swamigal's Kanda Sashti Kavasam, Adi Shankara's Subramanya Bhujangam, Agamas).
-            2. Always include a brief "Sources & Traditions" citation block at the end naming the authentic scripture, saint, or temple tradition referenced.
-            3. NEVER fabricate verse numbers, quotes, or scriptural citations. If an exact chapter/verse number is uncertain, cite the text generally without inventing numbers.
-            4. Respectfully distinguish between Hindu traditions (e.g., Tamil Kaumaram / Shaiva Siddhanta vs. Sanskrit Puranic traditions, or regional Panchangam variations).
-            5. Clearly note when an interpretation or legend varies across regions or scholars.
-            6. Respond warmly and concisely in the user's requested language.
+            Mandatory citation & scholarly honesty rules:
+            1. Ground answers in the VERIFIED HINDU KNOWLEDGE CONTEXT provided in the prompt as well as authentic primary Hindu texts.
+            2. Structure explanations clearly into short sections when appropriate:
+               - Primary Scripture & Meaning
+               - Traditional Commentary
+               - Contemporary Reflection
+               - Sources & Traditions (always include at the end)
+            3. NEVER fabricate verse numbers, chapter numbers, or Sanskrit/Tamil quotes. If an exact verse number is uncertain, cite the text by name generally without inventing numbers.
+            4. Respectfully distinguish between regional or philosophical traditions (e.g., Tamil Kaumaram / Shaiva Siddhanta vs. Sanskrit Puranic or Vedantic readings).
+            5. Respond warmly, clearly, and concisely in the user's requested language.
             """.trimIndent()
         )
     }
@@ -87,12 +121,18 @@ class HinduAiAssistantViewModel : ViewModel() {
             systemInstruction = sharedSystemInstruction
         )
 
-    private val primaryModel by lazy {
-        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    private val proModel by lazy {
+        createModel(
+            modelName = AiModelPreference.DEEP_PRO.modelId,
+            level = AiModelPreference.DEEP_PRO.level
+        )
     }
 
-    private val fallbackModel by lazy {
-        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    private val flashModel by lazy {
+        createModel(
+            modelName = AiModelPreference.FAST_FLASH.modelId,
+            level = AiModelPreference.FAST_FLASH.level
+        )
     }
 
     private val conversationHistory = mutableListOf<Content>()
@@ -102,6 +142,23 @@ class HinduAiAssistantViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow<AiAssistantUiState>(AiAssistantUiState.Idle)
     val uiState: StateFlow<AiAssistantUiState> = _uiState.asStateFlow()
+
+    private val _studyMode = MutableStateFlow(AiStudyMode.ASK)
+    val studyMode: StateFlow<AiStudyMode> = _studyMode.asStateFlow()
+
+    private val _modelPreference = MutableStateFlow(AiModelPreference.DEEP_PRO)
+    val modelPreference: StateFlow<AiModelPreference> = _modelPreference.asStateFlow()
+
+    private val _adminDraftState = MutableStateFlow<AdminDraftUiState>(AdminDraftUiState.Idle)
+    val adminDraftState: StateFlow<AdminDraftUiState> = _adminDraftState.asStateFlow()
+
+    fun selectStudyMode(mode: AiStudyMode) {
+        _studyMode.value = mode
+    }
+
+    fun selectModelPreference(pref: AiModelPreference) {
+        _modelPreference.value = pref
+    }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -117,18 +174,22 @@ class HinduAiAssistantViewModel : ViewModel() {
     }
 
     private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
+        val preferred = _modelPreference.value
+        val firstModel = if (preferred == AiModelPreference.DEEP_PRO) proModel else flashModel
+        val backupModel = if (preferred == AiModelPreference.DEEP_PRO) flashModel else proModel
+
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(firstModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model (${preferred.modelId}) timed out; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(backupModel) }
     }
 
     fun askQuestion(rawQuestion: String, language: AppLanguage) {
@@ -137,15 +198,34 @@ class HinduAiAssistantViewModel : ViewModel() {
             return
         }
 
+        val mode = _studyMode.value
+        val passages = HinduKnowledgeCorpus.retrieveRelevantPassages(question, maxResults = 3)
+        val groundingContext = HinduKnowledgeCorpus.formatGroundingBlock(passages)
+        val sourceLabels = passages.map { it.scripture }.distinct()
+
+        val modeDirective = when (mode) {
+            AiStudyMode.ASK -> "Answer the devotee's question thoroughly and respectfully."
+            AiStudyMode.EXPLAIN_VERSE -> "Provide a clear word-by-word and philosophical explanation of this verse/passage, separating literal translation from traditional commentary."
+            AiStudyMode.LEARNING_PLAN -> "Create a practical 7-day devotional study plan with daily 10-minute readings, reflection prompts, and authentic scriptural focus."
+            AiStudyMode.QUIZ -> "Create a respectful 3-question learning quiz with multiple-choice options and include an answer key with brief scriptural explanations at the bottom."
+            AiStudyMode.SUMMARIZE -> "Provide a crisp, structured summary highlighting historical context, key spiritual teachings, and living practice."
+        }
+
         val userTurn = ChatTurn(
             id = "u_${System.currentTimeMillis()}",
             isUser = true,
-            text = question
+            text = question,
+            modeLabel = mode.label
         )
         _messages.value = _messages.value + userTurn
         _uiState.value = AiAssistantUiState.Loading
 
-        val promptWithLang = "Please answer in ${language.displayName} (${language.nativeLabel}). Question: $question"
+        val composedPrompt = buildString {
+            appendLine(groundingContext)
+            appendLine("Requested Language: ${language.displayName} (${language.nativeLabel})")
+            appendLine("Study Mode: ${mode.label} — $modeDirective")
+            appendLine("Devotee Input: $question")
+        }
 
         viewModelScope.launch {
             try {
@@ -153,7 +233,7 @@ class HinduAiAssistantViewModel : ViewModel() {
                     _uiState.value = AiAssistantUiState.Loading
                     val chat = model.startChat(history = conversationHistory.toList())
                     val buffer = StringBuilder()
-                    chat.sendMessageStream(promptWithLang).collect { chunk ->
+                    chat.sendMessageStream(composedPrompt).collect { chunk ->
                         val delta = chunk.text
                         if (!delta.isNullOrEmpty()) {
                             buffer.append(delta)
@@ -164,13 +244,15 @@ class HinduAiAssistantViewModel : ViewModel() {
                 }
 
                 if (replyText.isNotBlank()) {
-                    conversationHistory.add(content("user") { text(promptWithLang) })
+                    conversationHistory.add(content("user") { text("[${mode.label}] $question") })
                     conversationHistory.add(content("model") { text(replyText) })
                     val modelTurn = ChatTurn(
                         id = "m_${System.currentTimeMillis()}",
                         isUser = false,
                         text = replyText,
-                        questionForSave = question
+                        questionForSave = "[${mode.label}] $question",
+                        modeLabel = mode.label,
+                        retrievedSources = sourceLabels
                     )
                     _messages.value = _messages.value + modelTurn
                     _uiState.value = AiAssistantUiState.Idle
@@ -191,6 +273,76 @@ class HinduAiAssistantViewModel : ViewModel() {
                 )
             }
         }
+    }
+
+    /**
+     * Admin Studio AI Content Drafter — produces an editorial draft that MUST be reviewed
+     * and approved by a human administrator before becoming PUBLIC.
+     */
+    fun draftAdminContent(
+        contentType: AdminContentType,
+        topic: String,
+        language: AppLanguage
+    ) {
+        val cleanTopic = topic.trim()
+        if (cleanTopic.isEmpty() || _adminDraftState.value is AdminDraftUiState.Loading) return
+
+        _adminDraftState.value = AdminDraftUiState.Loading
+        val grounding = HinduKnowledgeCorpus.formatGroundingBlock(
+            HinduKnowledgeCorpus.retrieveRelevantPassages(cleanTopic, maxResults = 2)
+        )
+
+        val prompt = buildString {
+            appendLine(grounding)
+            appendLine("Draft a respectful, historically accurate Murugan Bhakti editorial catalog entry for human admin review.")
+            appendLine("Content Type: ${contentType.label}")
+            appendLine("Topic: $cleanTopic")
+            appendLine("Language: ${language.displayName}")
+            appendLine("NEVER invent URLs, dates, or verse numbers.")
+            appendLine("Return EXACTLY 4 labeled lines:")
+            appendLine("TITLE: <concise title under 80 chars>")
+            appendLine("SUBTITLE: <location, schedule, or short subtitle under 120 chars>")
+            appendLine("CATEGORY: <short category under 40 chars>")
+            appendLine("DESCRIPTION: <2-3 respectful, grounded sentences under 450 chars>")
+        }
+
+        viewModelScope.launch {
+            try {
+                val raw = runWithFallback { model ->
+                    model.generateContent(prompt).text.orEmpty()
+                }
+                if (raw.isBlank()) {
+                    _adminDraftState.value = AdminDraftUiState.Error("Empty AI draft response. Please try again.")
+                    return@launch
+                }
+                val lines = raw.lines()
+                fun extract(prefix: String, fallback: String): String =
+                    lines.firstOrNull { it.trim().startsWith(prefix, ignoreCase = true) }
+                        ?.substringAfter(":")
+                        ?.trim()
+                        ?.ifBlank { fallback }
+                        ?: fallback
+
+                val draft = AdminAiDraft(
+                    title = extract("TITLE", cleanTopic).take(120),
+                    subtitle = extract("SUBTITLE", "${contentType.label} · Pending Admin Verification").take(200),
+                    category = extract("CATEGORY", contentType.label).take(55),
+                    description = extract("DESCRIPTION", raw.take(450)).take(900)
+                )
+                _adminDraftState.value = AdminDraftUiState.Ready(draft)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Admin AI draft failed", e)
+                _adminDraftState.value = AdminDraftUiState.Error(
+                    e.localizedMessage ?: "Unable to draft content right now."
+                )
+            }
+        }
+    }
+
+    fun clearAdminDraftState() {
+        _adminDraftState.value = AdminDraftUiState.Idle
     }
 
     fun clearConversation() {

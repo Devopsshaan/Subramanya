@@ -3,14 +3,19 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdminAuditLog
 import com.example.data.AdminContentType
 import com.example.data.AdminPublishedContent
 import com.example.data.AppLanguage
+import com.example.data.BillingGateway
+import com.example.data.CinemaItem
 import com.example.data.DevotionalJournalEntry
 import com.example.data.LiveDarshanChannel
 import com.example.data.MuruganCatalog
-import com.example.data.MuruganFirestoreRepository
+import com.example.data.MuruganRepository
+import com.example.data.SandboxBillingGateway
 import com.example.data.SavedAiAnswer
+import com.example.data.SevaBookingRequest
 import com.example.data.StreamAvailabilityStatus
 import com.example.data.SubscriptionTier
 import com.example.data.UserDevotionalProfile
@@ -48,13 +53,15 @@ data class StreamCheckStatus(
 )
 
 class MuruganViewModel(
-    private val repository: MuruganFirestoreRepository?,
+    private val repository: MuruganRepository?,
     val currentUserId: String,
     initialDisplayName: String,
-    val isGuestMode: Boolean = false
+    val isGuestMode: Boolean = false,
+    val billingGateway: BillingGateway = SandboxBillingGateway()
 ) : ViewModel() {
 
-    val isAdmin: Boolean = if (isGuestMode) false else repository?.isCurrentUserAdmin() == true
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -77,6 +84,7 @@ class MuruganViewModel(
     )
     private val _guestJournal = MutableStateFlow<List<DevotionalJournalEntry>>(emptyList())
     private val _guestSavedAnswers = MutableStateFlow<List<SavedAiAnswer>>(emptyList())
+    private val _guestBookingRequests = MutableStateFlow<List<SevaBookingRequest>>(emptyList())
 
     val profileState: StateFlow<DataUiState<UserDevotionalProfile>> =
         if (isGuestMode || repository == null) {
@@ -168,6 +176,34 @@ class MuruganViewModel(
                 )
         }
 
+    val bookingRequestsState: StateFlow<DataUiState<List<SevaBookingRequest>>> =
+        if (isGuestMode || repository == null) {
+            _guestBookingRequests
+                .map<List<SevaBookingRequest>, DataUiState<List<SevaBookingRequest>>> { DataUiState.Success(it) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = DataUiState.Success(emptyList())
+                )
+        } else {
+            repository.observeBookingRequests(currentUserId)
+                .map<List<SevaBookingRequest>, DataUiState<List<SevaBookingRequest>>> {
+                    DataUiState.Success(it)
+                }
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    val root = fsError ?: error
+                    Log.w(TAG, "Error observing booking drafts", root)
+                    emit(DataUiState.Error(root.message ?: "Unable to load temple seva drafts"))
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = DataUiState.Loading
+                )
+        }
+
     val publicPublishedContent: StateFlow<List<AdminPublishedContent>> =
         if (isGuestMode || repository == null) {
             flowOf(emptyList<AdminPublishedContent>()).stateIn(
@@ -216,10 +252,32 @@ class MuruganViewModel(
                 )
         }
 
+    val adminAuditLogsState: StateFlow<List<AdminAuditLog>> =
+        if (isGuestMode || repository == null) {
+            flowOf(emptyList<AdminAuditLog>()).stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+        } else {
+            repository.observeAdminAuditLogs(currentUserId)
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = emptyList()
+                )
+        }
+
     init {
         if (!isGuestMode && repository != null) {
             viewModelScope.launch {
                 repository.ensureUserProfile(currentUserId, initialDisplayName)
+                _isAdmin.value = repository.resolveIsAdmin()
             }
         }
     }
@@ -245,10 +303,60 @@ class MuruganViewModel(
                 currentUserId,
                 mapOf("preferredLanguage" to language.name)
             )
-            if (res.isSuccess) {
-                _statusBanner.value = "Language set to ${language.displayName} (${language.nativeLabel})"
+            _statusBanner.value = if (res.isSuccess) {
+                "Language set to ${language.displayName} (${language.nativeLabel})"
             } else {
-                _statusBanner.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update language"
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to update language"
+            }
+        }
+    }
+
+    fun setPersonalizationEnabled(enabled: Boolean) {
+        if (isGuestMode || repository == null) {
+            _guestProfile.update { it.copy(personalizationEnabled = enabled) }
+            _statusBanner.value = if (enabled) {
+                "Personalised devotional recommendations enabled"
+            } else {
+                "Personalised recommendations paused"
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.updateProfileFields(
+                currentUserId,
+                mapOf("personalizationEnabled" to enabled)
+            )
+            if (res.isSuccess) {
+                _statusBanner.value = if (enabled) {
+                    "Personalised devotional recommendations enabled"
+                } else {
+                    "Personalised recommendations paused"
+                }
+            }
+        }
+    }
+
+    fun setReducedMotionEnabled(enabled: Boolean) {
+        if (isGuestMode || repository == null) {
+            _guestProfile.update { it.copy(reducedMotionEnabled = enabled) }
+            _statusBanner.value = if (enabled) {
+                "Reduced Motion enabled for calmer transitions"
+            } else {
+                "Cinematic motion restored"
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.updateProfileFields(
+                currentUserId,
+                mapOf("reducedMotionEnabled" to enabled)
+            )
+            if (res.isSuccess) {
+                _statusBanner.value = if (enabled) {
+                    "Reduced Motion enabled for calmer transitions"
+                } else {
+                    "Cinematic motion restored"
+                }
             }
         }
     }
@@ -408,21 +516,89 @@ class MuruganViewModel(
         }
     }
 
-    fun updateSubscriptionTier(tier: SubscriptionTier, message: String) {
+    fun updateSubscriptionTier(tier: SubscriptionTier) {
+        val outcome = billingGateway.requestTierChange(tier)
         if (isGuestMode || repository == null) {
-            _guestProfile.update { it.copy(subscriptionTier = tier.name) }
-            _statusBanner.value = message
+            _guestProfile.update { it.copy(subscriptionTier = outcome.targetTier.name) }
+            _statusBanner.value = outcome.summaryMessage
             return
         }
         viewModelScope.launch {
             val res = repository.updateProfileFields(
                 currentUserId,
-                mapOf("subscriptionTier" to tier.name)
+                mapOf("subscriptionTier" to outcome.targetTier.name)
             )
             _statusBanner.value = if (res.isSuccess) {
-                message
+                outcome.summaryMessage
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "Unable to update membership"
+            }
+        }
+    }
+
+    fun createBookingRequest(
+        templeId: String,
+        templeName: String,
+        sevaName: String,
+        devoteeName: String,
+        gotra: String,
+        nakshatra: String,
+        preferredDate: String,
+        officialPortalUrl: String
+    ) {
+        val cleanDevotee = devoteeName.trim().take(100)
+        if (cleanDevotee.isBlank()) {
+            _statusBanner.value = "Please enter the devotee's name for your Sankalpam draft."
+            return
+        }
+        if (isGuestMode || repository == null) {
+            val draft = SevaBookingRequest(
+                id = UUID.randomUUID().toString(),
+                userId = currentUserId,
+                templeId = templeId,
+                templeName = templeName,
+                sevaName = sevaName,
+                devoteeName = cleanDevotee,
+                gotra = gotra.trim().take(64),
+                nakshatra = nakshatra.trim().take(64),
+                preferredDate = preferredDate.trim().take(32),
+                status = "DRAFT_PENDING_PORTAL",
+                officialPortalUrl = officialPortalUrl
+            )
+            _guestBookingRequests.update { listOf(draft) + it }
+            _statusBanner.value = "Seva Sankalpam draft saved locally. Complete booking on the official temple portal."
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.createBookingRequest(
+                userId = currentUserId,
+                templeId = templeId,
+                templeName = templeName,
+                sevaName = sevaName,
+                devoteeName = cleanDevotee,
+                gotra = gotra,
+                nakshatra = nakshatra,
+                preferredDate = preferredDate,
+                officialPortalUrl = officialPortalUrl
+            )
+            _statusBanner.value = if (res.isSuccess) {
+                "Seva Sankalpam draft saved (DRAFT_PENDING_PORTAL). Tap 'Complete on Official Portal' to finalize."
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to save seva draft"
+            }
+        }
+    }
+
+    fun cancelBookingRequest(requestId: String) {
+        if (isGuestMode || repository == null) {
+            _guestBookingRequests.update { list -> list.filterNot { it.id == requestId } }
+            _statusBanner.value = "Seva draft removed"
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.cancelBookingRequest(currentUserId, requestId)
+            if (res.isSuccess) {
+                _statusBanner.value = "Seva draft removed"
             }
         }
     }
@@ -496,6 +672,31 @@ class MuruganViewModel(
         }
     }
 
+    fun deleteAllMyData(onCompleted: () -> Unit = {}) {
+        if (isGuestMode || repository == null) {
+            _guestProfile.value = UserDevotionalProfile(
+                id = currentUserId,
+                userId = currentUserId,
+                displayName = "Guest Devotee"
+            )
+            _guestJournal.value = emptyList()
+            _guestSavedAnswers.value = emptyList()
+            _guestBookingRequests.value = emptyList()
+            _statusBanner.value = "All local Guest Mode devotional data cleared"
+            onCompleted()
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.deleteAllUserData(currentUserId)
+            if (res.isSuccess) {
+                _statusBanner.value = "All your cloud devotional records have been permanently deleted"
+                onCompleted()
+            } else {
+                _statusBanner.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete cloud data"
+            }
+        }
+    }
+
     fun publishAdminContent(
         contentType: AdminContentType,
         title: String,
@@ -505,7 +706,8 @@ class MuruganViewModel(
         language: AppLanguage,
         mediaUrl: String,
         status: String,
-        isPublic: Boolean
+        isPublic: Boolean,
+        aiAssisted: Boolean = false
     ) {
         if (isGuestMode || repository == null) {
             _statusBanner.value = "Sign in with an admin Google account to publish content"
@@ -521,12 +723,30 @@ class MuruganViewModel(
                 language = language,
                 mediaUrl = mediaUrl,
                 status = status,
-                isPublic = isPublic
+                isPublic = isPublic,
+                approvalStatus = if (aiAssisted) "PENDING_REVIEW" else "APPROVED",
+                aiAssisted = aiAssisted
             )
             _statusBanner.value = if (res.isSuccess) {
-                "Published \"$title\" to Murugan Bhakti"
+                if (aiAssisted) {
+                    "Saved AI draft \"$title\" to Approval Queue (human approval required before public release)"
+                } else {
+                    "Published \"$title\" to Murugan Bhakti"
+                }
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "Admin publish failed"
+            }
+        }
+    }
+
+    fun approveAdminContent(item: AdminPublishedContent) {
+        if (isGuestMode || repository == null) return
+        viewModelScope.launch {
+            val res = repository.approveAdminContent(item.id, item.title, item.contentType)
+            _statusBanner.value = if (res.isSuccess) {
+                "Approved & published \"${item.title}\""
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Approval failed"
             }
         }
     }
@@ -536,8 +756,16 @@ class MuruganViewModel(
         val nextPublic = item.visibility != "PUBLIC"
         val nextStatus = if (nextPublic) "PUBLISHED" else "DRAFT"
         val nextVisibility = if (nextPublic) "PUBLIC" else "ADMIN_ONLY"
+        val nextApproval = if (nextPublic) "APPROVED" else item.approvalStatus
         viewModelScope.launch {
-            val res = repository.updateAdminContentStatus(item.id, nextStatus, nextVisibility)
+            val res = repository.updateAdminContentStatus(
+                contentId = item.id,
+                status = nextStatus,
+                visibility = nextVisibility,
+                approvalStatus = nextApproval,
+                title = item.title,
+                contentType = item.contentType
+            )
             _statusBanner.value = if (res.isSuccess) {
                 "Updated \"${item.title}\" to $nextStatus"
             } else {
@@ -546,10 +774,10 @@ class MuruganViewModel(
         }
     }
 
-    fun deleteAdminContent(contentId: String) {
+    fun deleteAdminContent(item: AdminPublishedContent) {
         if (isGuestMode || repository == null) return
         viewModelScope.launch {
-            val res = repository.deleteAdminContent(contentId)
+            val res = repository.deleteAdminContent(item.id, item.title, item.contentType)
             if (res.isSuccess) {
                 _statusBanner.value = "Content removed from catalog"
             }
@@ -572,17 +800,13 @@ class MuruganViewModel(
                             StreamCheckStatus(
                                 checking = false,
                                 reachable = true,
-                                message = if (channel.status == StreamAvailabilityStatus.OFFLINE) {
-                                    "Official temple portal reachable · Live feed currently OFFLINE (recordings available)"
-                                } else {
-                                    "Official portal verified (HTTP ${response.code}) · Tap to open official broadcast"
-                                }
+                                message = "Official temple portal reachable (HTTP ${response.code}) · Status: ${channel.status.badgeText}"
                             )
                         } else {
                             StreamCheckStatus(
                                 checking = false,
                                 reachable = false,
-                                message = "Portal returned HTTP ${response.code} · Try official YouTube archive"
+                                message = "Portal returned HTTP ${response.code} · Official schedule still available"
                             )
                         }
                     }
@@ -590,7 +814,7 @@ class MuruganViewModel(
                     StreamCheckStatus(
                         checking = false,
                         reachable = false,
-                        message = "Unable to reach portal right now (${e.javaClass.simpleName}). Recorded guide available."
+                        message = "Network unreachable (${e.javaClass.simpleName}). Retry or explore offline temple guide."
                     )
                 }
             }
@@ -600,30 +824,53 @@ class MuruganViewModel(
 
     fun mergedLiveChannels(published: List<AdminPublishedContent>): List<LiveDarshanChannel> {
         val adminChannels = published
-            .filter { it.contentType == AdminContentType.LIVE_STREAM.name && it.visibility == "PUBLIC" }
+            .filter {
+                it.contentType == AdminContentType.LIVE_STREAM.name &&
+                    it.visibility == "PUBLIC" &&
+                    it.approvalStatus == "APPROVED"
+            }
             .map { item ->
+                val safeUrl = item.mediaUrl.trim().takeIf {
+                    it.startsWith("https://") && !it.contains("/results?search_query=")
+                } ?: "https://hrce.tn.gov.in"
                 LiveDarshanChannel(
                     id = "admin_${item.id}",
                     templeName = item.title,
                     category = item.category.ifBlank { "Verified Murugan Temple" },
                     location = item.subtitle.ifBlank { "Admin Verified Channel" },
                     description = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio." },
-                    officialWebsiteUrl = item.mediaUrl.ifBlank { "https://hrce.tn.gov.in" },
-                    officialChannelUrl = item.mediaUrl.ifBlank { "https://www.youtube.com/results?search_query=${item.title}" },
-                    embedUrl = item.mediaUrl.ifBlank { "https://hrce.tn.gov.in" },
+                    officialWebsiteUrl = safeUrl,
+                    officialChannelUrl = safeUrl,
+                    embedUrl = safeUrl,
+                    recordedArchiveUrl = safeUrl,
                     status = when (item.status) {
+                        "LIVE" -> StreamAvailabilityStatus.LIVE
                         "OFFLINE" -> StreamAvailabilityStatus.OFFLINE
-                        "LIVE" -> StreamAvailabilityStatus.OFFICIAL_CHANNEL
-                        else -> StreamAvailabilityStatus.OFFICIAL_CHANNEL
+                        "DRAFT" -> StreamAvailabilityStatus.SOURCE_UNAVAILABLE
+                        else -> StreamAvailabilityStatus.UPCOMING
                     },
                     language = AppLanguage.fromRaw(item.language).displayName,
-                    dailySchedule = "Admin Verified Broadcast",
+                    dailySchedule = "Admin Verified Official Broadcast",
                     hasRecordings = true,
-                    thumbnailRes = com.example.R.drawable.img_hero_murugan_temple_1797411539352,
+                    thumbnailRes = com.example.R.drawable.shanmukha_peacock_sanctum_1797415739243,
                     adminManaged = true
                 )
             }
         return adminChannels + MuruganCatalog.liveDarshanChannels
+    }
+
+    fun recommendedCinema(profile: UserDevotionalProfile): List<CinemaItem> {
+        if (!profile.personalizationEnabled) return emptyList()
+        val unwatched = MuruganCatalog.cinemaCatalog.filterNot { it.id in profile.watchedVideoIds }
+        val pool = unwatched.ifEmpty { MuruganCatalog.cinemaCatalog }
+        return pool.sortedByDescending { item ->
+            var score = 0
+            if (profile.visitedTemples.contains("tiruchendur") && item.id == "vid_soorasamharam") score += 3
+            if (profile.visitedTemples.contains("palani") && item.id == "vid_temple_history_palani") score += 3
+            if (profile.kavasamLastVerseIndex > 0 && item.category == "Six Sacred Abodes") score += 2
+            if (!item.premiumOnly) score += 1
+            score
+        }.take(3)
     }
 
     private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>Murugan Bhakti 3D Virtual Temple</title>
+<title>Murugan Bhakti 3.0 — Photorealistic 3D Virtual Temple</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #0a1120; }
@@ -17,26 +17,32 @@
 (function() {
   const canvas = document.getElementById('glCanvas');
 
-  // --- Shared Temple State ---
+  // --- Shared Temple World State ---
   const ZONES = [
-    { id: 0, name: "Rajagopuram", z: 21.5, y: 2.8, yaw: 0.0, pitch: 0.16 },
-    { id: 1, name: "Mandapam", z: 10.2, y: 2.2, yaw: 0.0, pitch: 0.04 },
-    { id: 2, name: "Prakaram", z: 4.2, y: 2.1, yaw: 0.06, pitch: 0.02 },
-    { id: 3, name: "Sanctum Vel", z: -0.6, y: 2.05, yaw: 0.0, pitch: 0.03 },
-    { id: 4, name: "Theppakulam", z: -8.6, y: 2.7, yaw: Math.PI, pitch: -0.10 }
+    { id: 0, name: "Rajagopuram", z: 22.0, y: 3.1, yaw: 0.0, pitch: 0.16 },
+    { id: 1, name: "Mandapam", z: 10.2, y: 2.25, yaw: 0.0, pitch: 0.04 },
+    { id: 2, name: "Prakaram", z: 4.0, y: 2.1, yaw: 0.05, pitch: 0.02 },
+    { id: 3, name: "Sanctum Vel", z: -0.7, y: 2.05, yaw: 0.0, pitch: 0.03 },
+    { id: 4, name: "Theppakulam", z: -8.6, y: 2.8, yaw: Math.PI, pitch: -0.10 }
   ];
 
   const LIGHTING_PRESETS = {
-    DAWN:  { skyTop: [0.22, 0.18, 0.36], skyBot: [0.85, 0.48, 0.28], fog: [0.28, 0.20, 0.26], sun: [1.0, 0.78, 0.52], ambient: 0.56 },
-    NOON:  { skyTop: [0.16, 0.36, 0.64], skyBot: [0.76, 0.78, 0.80], fog: [0.34, 0.38, 0.46], sun: [1.0, 0.96, 0.90], ambient: 0.74 },
-    DUSK:  { skyTop: [0.09, 0.12, 0.26], skyBot: [0.46, 0.17, 0.20], fog: [0.14, 0.11, 0.19], sun: [1.0, 0.68, 0.32], ambient: 0.44 },
-    NIGHT: { skyTop: [0.04, 0.07, 0.16], skyBot: [0.16, 0.11, 0.20], fog: [0.07, 0.08, 0.14], sun: [0.95, 0.72, 0.36], ambient: 0.32 }
+    DAWN:  { skyTop: [0.20, 0.18, 0.38], skyBot: [0.88, 0.50, 0.28], fog: [0.28, 0.20, 0.26], sun: [1.0, 0.80, 0.54], ambient: 0.58 },
+    NOON:  { skyTop: [0.14, 0.36, 0.66], skyBot: [0.78, 0.82, 0.84], fog: [0.34, 0.40, 0.48], sun: [1.0, 0.97, 0.90], ambient: 0.76 },
+    DUSK:  { skyTop: [0.08, 0.12, 0.28], skyBot: [0.48, 0.17, 0.21], fog: [0.13, 0.11, 0.20], sun: [1.0, 0.68, 0.30], ambient: 0.46 },
+    NIGHT: { skyTop: [0.03, 0.06, 0.16], skyBot: [0.16, 0.11, 0.22], fog: [0.06, 0.08, 0.15], sun: [0.95, 0.72, 0.38], ambient: 0.34 }
+  };
+
+  const QUALITY_PRESETS = {
+    ECO:      { maxDpr: 1.0, particleScale: 0.45 },
+    BALANCED: { maxDpr: 1.5, particleScale: 0.75 },
+    ULTRA:    { maxDpr: 2.0, particleScale: 1.0 }
   };
 
   const state = {
     zoneIndex: 3,
-    camX: 0, camY: 2.05, camZ: -0.6,
-    targetX: 0, targetY: 2.05, targetZ: -0.6,
+    camX: 0, camY: 2.05, camZ: -0.7,
+    targetX: 0, targetY: 2.05, targetZ: -0.7,
     yaw: 0.0, pitch: 0.03,
     targetYaw: 0.0, targetPitch: 0.03,
     fov: 58, targetFov: 58,
@@ -45,18 +51,30 @@
     bellSwing: 0,
     bellVel: 0,
     lighting: 'DUSK',
+    deityMode: 'SHANMUKHA', // 'VEL' or 'SHANMUKHA'
+    quality: 'BALANCED',
+    reducedMotion: false,
     petals: [],
     incense: [],
+    birds: [],
     time: 0
   };
 
-  for (let i = 0; i < 36; i++) {
+  for (let i = 0; i < 40; i++) {
     state.incense.push({
       x: (Math.random() - 0.5) * 3.8,
-      y: 0.5 + Math.random() * 4.2,
-      z: -4.8 + (Math.random() - 0.5) * 5.0,
-      speed: 0.25 + Math.random() * 0.28,
+      y: 0.5 + Math.random() * 4.4,
+      z: -4.8 + (Math.random() - 0.5) * 5.2,
+      speed: 0.22 + Math.random() * 0.26,
       phase: Math.random() * 6.28
+    });
+  }
+  for (let b = 0; b < 5; b++) {
+    state.birds.push({
+      radius: 12.0 + b * 2.4,
+      height: 11.5 + b * 1.4,
+      speed: 0.18 + b * 0.035,
+      phase: b * 1.3
     });
   }
 
@@ -72,21 +90,22 @@
       state.targetPitch = z.pitch;
     },
     ringBell: function() {
-      state.bellVel = 5.8;
+      state.bellVel = 6.0;
     },
     lightDiya: function() {
       state.lampsLit = state.lampsLit >= state.maxLamps ? 6 : state.lampsLit + 2;
     },
     offerFlowers: function() {
-      for (let i = 0; i < 48; i++) {
+      const count = state.quality === 'ECO' ? 24 : 52;
+      for (let i = 0; i < count; i++) {
         state.petals.push({
-          x: (Math.random() - 0.5) * 2.4,
-          y: 3.4 + Math.random() * 2.4,
-          z: -4.9 + (Math.random() - 0.5) * 1.8,
-          vx: (Math.random() - 0.5) * 0.42,
-          vy: -0.60 - Math.random() * 0.52,
-          vz: (Math.random() - 0.5) * 0.42,
-          isRed: i % 2 === 1,
+          x: (Math.random() - 0.5) * 2.5,
+          y: 3.4 + Math.random() * 2.6,
+          z: -4.9 + (Math.random() - 0.5) * 1.9,
+          vx: (Math.random() - 0.5) * 0.40,
+          vy: -0.58 - Math.random() * 0.50,
+          vz: (Math.random() - 0.5) * 0.40,
+          kind: i % 3, // 0 jasmine ivory, 1 crimson hibiscus, 2 marigold saffron
           life: 1.0
         });
       }
@@ -96,11 +115,24 @@
         state.lighting = mode;
       }
     },
+    setDeityMode: function(mode) {
+      if (mode === 'VEL' || mode === 'SHANMUKHA') {
+        state.deityMode = mode;
+      }
+    },
+    setQuality: function(q) {
+      if (QUALITY_PRESETS[q]) {
+        state.quality = q;
+      }
+    },
+    setReducedMotion: function(flag) {
+      state.reducedMotion = !!flag;
+    },
     stepForward: function(delta) {
       const dirX = Math.sin(state.targetYaw);
       const dirZ = -Math.cos(state.targetYaw);
-      state.targetX = Math.max(-5.0, Math.min(5.0, state.targetX + dirX * delta));
-      state.targetZ = Math.max(-11.0, Math.min(22.0, state.targetZ + dirZ * delta));
+      state.targetX = Math.max(-5.2, Math.min(5.2, state.targetX + dirX * delta));
+      state.targetZ = Math.max(-11.5, Math.min(24.0, state.targetZ + dirZ * delta));
     },
     zoom: function(delta) {
       state.targetFov = Math.max(32, Math.min(76, state.targetFov + delta));
@@ -120,7 +152,7 @@
     const dy = e.clientY - lastY;
     lastX = e.clientX; lastY = e.clientY;
     state.targetYaw -= dx * 0.0055;
-    state.targetPitch = Math.max(-0.42, Math.min(0.55, state.targetPitch + dy * 0.0042));
+    state.targetPitch = Math.max(-0.44, Math.min(0.58, state.targetPitch + dy * 0.0042));
   });
   canvas.addEventListener('touchstart', function(e) {
     if (e.touches.length === 2) {
@@ -142,7 +174,7 @@
     }
   }, { passive: true });
 
-  // --- Try WebGL 1 Real-Time 3D Engine (Strict GLSL ES 1.00) ---
+  // --- WebGL 1 Engine (Strict GLSL ES 1.00 PBR-Inspired Shader) ---
   const gl = canvas.getContext('webgl', { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' })
           || canvas.getContext('experimental-webgl', { antialias: true, alpha: false, depth: true });
   if (!gl) {
@@ -150,7 +182,7 @@
     return;
   }
 
-  // Sky Gradient Pass (strict GLSL ES 1.00)
+  // Sky Gradient + Soft Moving Clouds Pass (Strict GLSL ES 1.00)
   const skyVs = `
     attribute vec2 aQuad;
     varying vec2 vUv;
@@ -165,17 +197,29 @@
     uniform vec3 uSkyTop;
     uniform vec3 uSkyBot;
     uniform float uTime;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p) {
+      vec2 i = floor(p); vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                 mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
     void main() {
-      float t = smoothstep(0.0, 0.85, vUv.y);
+      float t = smoothstep(0.0, 0.88, vUv.y);
       vec3 col = mix(uSkyBot, uSkyTop, t);
-      // Warm sacred horizon radiance
-      float glow = exp(-pow((vUv.x - 0.5) * 2.4, 2.0)) * exp(-pow((vUv.y - 0.42) * 3.2, 2.0));
-      col += vec3(0.45, 0.24, 0.08) * glow * (0.9 + 0.1 * sin(uTime * 1.4));
+      // Warm sacred horizon volumetric aura
+      float glow = exp(-pow((vUv.x - 0.5) * 2.2, 2.0)) * exp(-pow((vUv.y - 0.42) * 3.0, 2.0));
+      col += vec3(0.46, 0.25, 0.09) * glow * (0.92 + 0.08 * sin(uTime * 1.3));
+      // Drifting evening temple clouds
+      vec2 cloudUv = vec2(vUv.x * 3.2 + uTime * 0.015, vUv.y * 4.5);
+      float c = noise(cloudUv) * 0.65 + noise(cloudUv * 2.3) * 0.35;
+      float cloudMask = smoothstep(0.56, 0.82, c) * smoothstep(0.35, 0.72, vUv.y);
+      col = mix(col, uSkyBot * 0.85 + vec3(0.18, 0.14, 0.18), cloudMask * 0.32);
       gl_FragColor = vec4(col, 1.0);
     }
   `;
 
-  // 3D Temple Pass (strict GLSL ES 1.00 - NO mat3(mat4)!)
+  // Temple PBR-Inspired Shader (Strict GLSL ES 1.00 - Procedural Normal Perturbation + AO + Water Ripples)
   const vsSource = `
     attribute vec3 aPos;
     attribute vec3 aNormal;
@@ -216,8 +260,8 @@
 
     void main() {
       if (uEmissive > 0.5) {
-        float pulse = 0.92 + 0.08 * sin(uTime * 10.0 + vWorldPos.x * 3.0);
-        gl_FragColor = vec4(vColor * uTint * pulse * 1.25, 1.0);
+        float pulse = 0.90 + 0.10 * sin(uTime * 9.5 + vWorldPos.x * 3.1 + vWorldPos.z * 1.7);
+        gl_FragColor = vec4(vColor * uTint * pulse * 1.30, 1.0);
         return;
       }
 
@@ -225,48 +269,69 @@
       vec3 V = normalize(uCamPos - vWorldPos);
       vec3 Lsun = normalize(vec3(0.32, 0.84, 0.44));
 
-      // Carved Dravidian granite stone texture grain
-      float grain = fract(sin(dot(floor(vWorldPos.xz * 10.0 + vWorldPos.y * 5.0), vec2(12.9898, 78.233))) * 43758.5453);
-      vec3 baseColor = (vColor * uTint) * (0.90 + 0.16 * grain * (1.0 - vMetal));
+      // Detect water surface (vMetal ~ 0.86 and y near 0) for animated ripples
+      bool isWater = (vMetal > 0.83 && vMetal < 0.89 && vWorldPos.y < 0.08 && vWorldPos.z < -9.5);
+      if (isWater) {
+        float w1 = sin(vWorldPos.x * 3.5 + uTime * 2.2) * 0.08;
+        float w2 = cos(vWorldPos.z * 4.2 - uTime * 1.8) * 0.08;
+        N = normalize(vec3(w1, 1.0, w2));
+      } else if (vMetal < 0.25) {
+        // Carved granite micro-relief normal perturbation
+        float bumpX = sin(vWorldPos.x * 16.0 + vWorldPos.y * 8.0) * 0.06;
+        float bumpZ = cos(vWorldPos.z * 16.0 + vWorldPos.y * 8.0) * 0.06;
+        N = normalize(N + vec3(bumpX, 0.0, bumpZ));
+      }
+
+      // Procedural stone chiseling grain + subtle height ambient occlusion
+      float grain = fract(sin(dot(floor(vWorldPos.xz * 12.0 + vWorldPos.y * 6.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float ao = clamp(0.76 + 0.24 * smoothstep(0.0, 2.2, vWorldPos.y), 0.72, 1.0);
+      vec3 baseColor = (vColor * uTint) * (0.90 + 0.16 * grain * (1.0 - vMetal)) * ao;
 
       float diffSun = max(dot(N, Lsun), 0.0);
       float hemi = 0.5 + 0.5 * N.y;
-      vec3 color = baseColor * (uAmbient * (0.72 + 0.35 * hemi) + diffSun * 0.62 * uSunColor);
+      vec3 color = baseColor * (uAmbient * (0.72 + 0.36 * hemi) + diffSun * 0.64 * uSunColor);
 
-      // Warm Sanctum Golden Vel & Kuthuvilakku oil lamp illumination
+      // Warm Sanctum Golden Vel & Kuthuvilakku oil-lamp illumination
       float flicker = 0.93 + 0.07 * sin(uTime * 7.5 + vWorldPos.x * 2.1);
       vec3 lampCenter = vec3(0.0, 2.5, -4.5);
       vec3 toLamp = lampCenter - vWorldPos;
       float d1 = length(toLamp);
-      float atten1 = (3.4 * uLampStrength * flicker) / (1.0 + 0.085 * d1 * d1);
+      float atten1 = (3.6 * uLampStrength * flicker) / (1.0 + 0.08 * d1 * d1);
       vec3 L1 = toLamp / max(d1, 0.001);
       float diff1 = max(dot(N, L1), 0.0);
       vec3 H1 = normalize(L1 + V);
-      float spec1 = pow(max(dot(N, H1), 0.0), mix(12.0, 48.0, vMetal)) * mix(0.22, 1.45, vMetal);
-      color += (baseColor * diff1 + vec3(1.0, 0.86, 0.48) * spec1) * vec3(1.0, 0.70, 0.32) * atten1;
+      float spec1 = pow(max(dot(N, H1), 0.0), mix(12.0, 56.0, vMetal)) * mix(0.22, 1.55, vMetal);
+      color += (baseColor * diff1 + vec3(1.0, 0.86, 0.48) * spec1) * vec3(1.0, 0.70, 0.30) * atten1;
 
-      // Mandapam corridor twin oil-lamp illumination
-      vec3 corrLampL = vec3(-2.5, 2.0, 4.5);
-      vec3 corrLampR = vec3( 2.5, 2.0, 4.5);
+      // Mandapam twin corridor oil-lamp illumination
+      vec3 corrLampL = vec3(-2.35, 2.0, 4.5);
+      vec3 corrLampR = vec3( 2.35, 2.0, 4.5);
       float dL = length(corrLampL - vWorldPos);
       float dR = length(corrLampR - vWorldPos);
-      float attenSide = (2.1 * uLampStrength * flicker) * (1.0 / (1.0 + 0.11 * dL * dL) + 1.0 / (1.0 + 0.11 * dR * dR));
+      float attenSide = (2.2 * uLampStrength * flicker) * (1.0 / (1.0 + 0.10 * dL * dL) + 1.0 / (1.0 + 0.10 * dR * dR));
       color += baseColor * vec3(1.0, 0.68, 0.28) * attenSide * 0.62;
 
-      // Entrance & Rajagopuram lamp glow
-      vec3 gopLamp = vec3(0.0, 4.5, 14.5);
+      // Entrance Rajagopuram warm illumination
+      vec3 gopLamp = vec3(0.0, 4.8, 15.0);
       float dG = length(gopLamp - vWorldPos);
-      color += baseColor * vec3(1.0, 0.72, 0.36) * (2.2 / (1.0 + 0.07 * dG * dG)) * 0.55;
+      color += baseColor * vec3(1.0, 0.72, 0.38) * (2.6 / (1.0 + 0.065 * dG * dG)) * 0.58;
 
-      // Metallic antique gold sheen & rim light
-      if (vMetal > 0.75) {
-        float rim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
-        color += vec3(1.0, 0.78, 0.28) * (0.20 + rim * 0.55) * uLampStrength;
+      // Water golden sky reflection shimmer
+      if (isWater) {
+        vec3 R = reflect(-V, N);
+        float refl = pow(max(dot(R, normalize(vec3(0.0, 0.5, -1.0))), 0.0), 12.0);
+        color += vec3(0.95, 0.74, 0.35) * refl * 0.65;
       }
 
-      // Gentle atmospheric depth fog
+      // Metallic antique gold sheen & Fresnel rim
+      if (vMetal > 0.75 && !isWater) {
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 2.1);
+        color += vec3(1.0, 0.80, 0.30) * (0.22 + rim * 0.58) * uLampStrength;
+      }
+
+      // Atmospheric depth fog
       float dist = length(uCamPos - vWorldPos);
-      float fogFactor = clamp(1.0 - exp(-dist * 0.022), 0.0, 0.76);
+      float fogFactor = clamp(1.0 - exp(-dist * 0.020), 0.0, 0.74);
       color = mix(color, uFogColor, fogFactor);
 
       gl_FragColor = vec4(color, 1.0);
@@ -333,7 +398,7 @@
     uTime: gl.getUniformLocation(prog, 'uTime')
   };
 
-  // --- Geometry Builder (Carved South Indian Murugan Temple Architecture) ---
+  // --- Sculpted Temple Geometry Builders ---
   const posArr = [], normArr = [], colArr = [], metalArr = [];
 
   function addBox(cx, cy, cz, sx, sy, sz, color, metal) {
@@ -344,20 +409,44 @@
       { n:[0,0,-1], v:[[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]] },
       { n:[0,1,0],  v:[[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]] },
       { n:[0,-1,0], v:[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz]] },
-      { n:[1,0,0],  v:[hx,-hy,hz, hx,-hy,-hz, hx,hy,-hz, hx,hy,hz] },
-      { n:[-1,0,0], v:[-hx,-hy,-hz, -hx,-hy,hz, -hx,hy,hz, -hx,hy,-hz] }
+      { n:[1,0,0],  v:[[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]] },
+      { n:[-1,0,0], v:[[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]] }
     ];
     for (let fi = 0; fi < faces.length; fi++) {
       const f = faces[fi];
       const idx = [0,1,2, 0,2,3];
       for (let k = 0; k < 6; k++) {
         const i = idx[k];
-        if (fi < 4) {
-          posArr.push(cx + f.v[i][0], cy + f.v[i][1], cz + f.v[i][2]);
-        } else {
-          posArr.push(cx + f.v[i*3], cy + f.v[i*3+1], cz + f.v[i*3+2]);
-        }
+        posArr.push(cx + f.v[i][0], cy + f.v[i][1], cz + f.v[i][2]);
         normArr.push(f.n[0], f.n[1], f.n[2]);
+        colArr.push(color[0], color[1], color[2]);
+        metalArr.push(metal);
+      }
+    }
+  }
+
+  // Sculpted Octagonal Fluted Column / Cylindrical Spire (replaces primitive boxes for pillars & lamps)
+  function addOctagonalColumn(cx, cyBottom, cz, radiusBottom, radiusTop, height, sides, color, metal) {
+    metal = metal || 0.0;
+    sides = sides || 8;
+    const y0 = cyBottom;
+    const y1 = cyBottom + height;
+    for (let s = 0; s < sides; s++) {
+      const a0 = (s / sides) * Math.PI * 2;
+      const a1 = ((s + 1) / sides) * Math.PI * 2;
+      const am = (a0 + a1) * 0.5;
+      const nx = Math.cos(am), nz = Math.sin(am);
+      const x0b = cx + Math.cos(a0) * radiusBottom, z0b = cz + Math.sin(a0) * radiusBottom;
+      const x1b = cx + Math.cos(a1) * radiusBottom, z1b = cz + Math.sin(a1) * radiusBottom;
+      const x0t = cx + Math.cos(a0) * radiusTop,    z0t = cz + Math.sin(a0) * radiusTop;
+      const x1t = cx + Math.cos(a1) * radiusTop,    z1t = cz + Math.sin(a1) * radiusTop;
+      const tris = [
+        [x0b, y0, z0b], [x1b, y0, z1b], [x1t, y1, z1t],
+        [x0b, y0, z0b], [x1t, y1, z1t], [x0t, y1, z0t]
+      ];
+      for (let i = 0; i < 6; i++) {
+        posArr.push(tris[i][0], tris[i][1], tris[i][2]);
+        normArr.push(nx, 0.06, nz);
         colArr.push(color[0], color[1], color[2]);
         metalArr.push(metal);
       }
@@ -391,124 +480,168 @@
     }
   }
 
-  const graniteDark = [0.28, 0.29, 0.34];
-  const graniteWarm = [0.44, 0.40, 0.39];
-  const stoneFloor  = [0.24, 0.25, 0.30];
-  const goldMetal   = [0.94, 0.78, 0.34];
-  const brassMetal  = [0.84, 0.62, 0.24];
-  const maroonCloth = [0.54, 0.13, 0.20];
-  const marigold    = [0.96, 0.58, 0.16];
-  const jasmine     = [0.98, 0.95, 0.89];
-  const peacockTeal = [0.14, 0.52, 0.46];
-  const waterBlue   = [0.10, 0.32, 0.44];
+  const graniteDark  = [0.27, 0.28, 0.34];
+  const graniteWarm  = [0.45, 0.41, 0.39];
+  const graniteLight = [0.54, 0.48, 0.44];
+  const stoneFloor   = [0.23, 0.24, 0.30];
+  const goldMetal    = [0.95, 0.79, 0.34];
+  const brassMetal   = [0.85, 0.63, 0.25];
+  const maroonCloth  = [0.54, 0.13, 0.20];
+  const marigold     = [0.97, 0.58, 0.16];
+  const jasmine      = [0.98, 0.95, 0.89];
+  const peacockTeal  = [0.10, 0.58, 0.52];
+  const peacockBlue  = [0.08, 0.34, 0.58];
+  const foliageGreen = [0.14, 0.34, 0.20];
+  const palmBark     = [0.32, 0.24, 0.18];
+  const waterBlue    = [0.09, 0.32, 0.46];
 
-  // 1. Stone Temple Floor & Courtyard
-  addBox(0, -0.25, 4.0, 28.0, 0.5, 46.0, stoneFloor, 0.08);
-  // Central red-gold ceremonial stone runner + gold border strips
-  addBox(0, 0.02, 3.0, 2.5, 0.04, 24.0, maroonCloth, 0.0);
-  addBox(-1.32, 0.03, 3.0, 0.12, 0.05, 24.0, brassMetal, 0.75);
-  addBox( 1.32, 0.03, 3.0, 0.12, 0.05, 24.0, brassMetal, 0.75);
+  // 1. Carved Granite Temple Floor, Courtyard & Ceremonial Runner
+  addBox(0, -0.25, 4.0, 34.0, 0.5, 52.0, stoneFloor, 0.08);
+  addBox(0, 0.02, 3.0, 2.5, 0.04, 25.0, maroonCloth, 0.0);
+  addBox(-1.32, 0.03, 3.0, 0.12, 0.05, 25.0, brassMetal, 0.78);
+  addBox( 1.32, 0.03, 3.0, 0.12, 0.05, 25.0, brassMetal, 0.78);
 
-  // 2. Monumental Rajagopuram Stepped Entrance Tower (at z = 14)
-  addBox(-4.2, 3.5, 14.0, 4.4, 7.0, 2.8, graniteWarm);
-  addBox( 4.2, 3.5, 14.0, 4.4, 7.0, 2.8, graniteWarm);
-  addBox( 0.0, 6.2, 14.0, 12.8, 1.8, 3.0, graniteDark);
-  for (let tier = 0; tier < 5; tier++) {
-    const w = 11.4 - tier * 1.65;
-    const d = 2.8 - tier * 0.25;
-    addBox(0, 7.6 + tier * 1.25, 14.0, w, 1.15, d, tier % 2 === 0 ? graniteWarm : graniteDark);
-    addBox(0, 8.2 + tier * 1.25, 14.0, w + 0.22, 0.18, d + 0.22, brassMetal, 0.65);
+  // 2. Monumental 7-Tier Dravidian Rajagopuram Entrance Tower (at z = 14)
+  addBox(-4.3, 3.6, 14.0, 4.6, 7.2, 3.0, graniteWarm);
+  addBox( 4.3, 3.6, 14.0, 4.6, 7.2, 3.0, graniteWarm);
+  addBox( 0.0, 6.4, 14.0, 13.4, 1.8, 3.2, graniteDark);
+  for (let tier = 0; tier < 7; tier++) {
+    const w = 12.2 - tier * 1.38;
+    const d = 3.0 - tier * 0.22;
+    const ty = 7.8 + tier * 1.12;
+    addBox(0, ty, 14.0, w, 1.0, d, tier % 2 === 0 ? graniteWarm : graniteDark);
+    addBox(0, ty + 0.54, 14.0, w + 0.24, 0.16, d + 0.24, brassMetal, 0.65);
+    // Recessed central kudu arch window on each tier
+    addBox(0, ty, 14.0 + d * 0.51, 0.75, 0.62, 0.10, [0.12, 0.10, 0.14]);
+    addBox(0, ty + 0.35, 14.0 + d * 0.52, 0.92, 0.12, 0.12, goldMetal, 0.88);
   }
-  for (let k = -2; k <= 2; k++) {
-    addPyramid(k * 0.8, 13.8, 14.0, 0.34, 0.34, 0.90, goldMetal, 0.95);
+  // Barrel-vault Sala roof + 7 gleaming Golden Kalasams
+  addBox(0, 15.8, 14.0, 4.2, 0.95, 1.5, graniteLight);
+  for (let k = -3; k <= 3; k++) {
+    addOctagonalColumn(k * 0.56, 16.25, 14.0, 0.14, 0.04, 0.88, 6, goldMetal, 0.96);
   }
-  // Kodimaram (Golden Flagstaff) & Balipeetham
-  addBox(0, 4.2, 11.0, 0.32, 8.4, 0.32, goldMetal, 0.95);
-  addBox(0, 0.45, 11.0, 1.35, 0.9, 1.35, graniteWarm);
-  addBox(0, 0.98, 11.0, 1.0, 0.16, 1.0, brassMetal, 0.85);
 
-  // 3. Carved Pillared Mandapam & Prakaram Colonnade
+  // Sculpted Golden Kodimaram (Dwajasthambam Flagstaff) & Balipeetham
+  addOctagonalColumn(0, 0.95, 11.0, 0.20, 0.14, 7.9, 8, goldMetal, 0.96);
+  addBox(0, 0.45, 11.0, 1.4, 0.9, 1.4, graniteWarm);
+  addBox(0, 0.98, 11.0, 1.05, 0.18, 1.05, brassMetal, 0.88);
+  addBox(0, 8.95, 11.0, 0.95, 0.16, 0.24, goldMetal, 0.96);
+
+  // 3. Sculpted Octagonal Pillared Mandapam & Prakaram Colonnade
   for (let z = 10.5; z >= -3.0; z -= 3.0) {
     for (const side of [-1, 1]) {
       const px = side * 3.6;
-      // Plinth base
-      addBox(px, 0.38, z, 1.08, 0.76, 1.08, graniteDark);
-      // Carved granite shaft with brass ornamental collar
-      addBox(px, 2.55, z, 0.68, 3.6, 0.68, graniteWarm);
-      addBox(px, 2.55, z, 0.74, 0.22, 0.74, brassMetal, 0.70);
-      // Yali-style tiered capital
-      addBox(px, 4.60, z, 1.15, 0.50, 1.15, graniteDark);
-      addBox(px, 5.00, z, 1.45, 0.28, 1.45, graniteWarm);
+      // Stepped carved plinth base
+      addBox(px, 0.24, z, 1.18, 0.48, 1.18, graniteDark);
+      addBox(px, 0.62, z, 0.92, 0.28, 0.92, graniteWarm);
+      // Fluted octagonal granite pillar shaft + middle brass ring
+      addOctagonalColumn(px, 0.76, z, 0.36, 0.33, 3.65, 8, graniteWarm, 0.05);
+      addOctagonalColumn(px, 2.45, z, 0.39, 0.39, 0.22, 8, brassMetal, 0.78);
+      // Carved lotus capital (kumbha) + corbel brackets
+      addOctagonalColumn(px, 4.41, z, 0.34, 0.56, 0.32, 8, graniteLight, 0.06);
+      addBox(px, 4.86, z, 1.45, 0.26, 0.92, graniteDark);
+      addBox(px, 5.10, z, 1.65, 0.22, 1.35, graniteWarm);
       // Overhead transverse lintel beam
-      addBox(0, 5.32, z, 8.8, 0.42, 0.64, graniteDark);
+      addBox(0, 5.36, z, 8.8, 0.40, 0.64, graniteDark);
       // Hanging marigold & jasmine torana garlands
-      addBox(side * 1.75, 4.86, z, 2.6, 0.18, 0.16, marigold);
-      addBox(side * 1.75, 4.66, z, 2.1, 0.12, 0.14, jasmine);
-      // Brass Kuthuvilakku Oil Lamp Pedestal beside pillars
-      addBox(side * 2.35, 0.65, z, 0.16, 1.3, 0.16, brassMetal, 0.88);
-      addBox(side * 2.35, 0.12, z, 0.56, 0.24, 0.56, brassMetal, 0.88);
-      addBox(side * 2.35, 1.34, z, 0.38, 0.12, 0.38, goldMetal, 0.95);
+      addBox(side * 1.75, 4.90, z, 2.6, 0.18, 0.16, marigold);
+      addBox(side * 1.75, 4.70, z, 2.1, 0.12, 0.14, jasmine);
+      // Sculpted Octagonal Brass Kuthuvilakku Oil Lamp Pedestal
+      addOctagonalColumn(side * 2.35, 0.0, z, 0.30, 0.18, 0.22, 8, brassMetal, 0.90);
+      addOctagonalColumn(side * 2.35, 0.22, z, 0.08, 0.06, 1.12, 8, brassMetal, 0.90);
+      addOctagonalColumn(side * 2.35, 1.32, z, 0.22, 0.14, 0.14, 8, goldMetal, 0.95);
     }
   }
-  // Roof ceiling slab over Mandapam
-  addBox(0, 5.72, 3.8, 9.2, 0.34, 16.5, graniteDark);
-  // Outer carved temple side walls with warm stone cornice
+  addBox(0, 5.74, 3.8, 9.2, 0.34, 16.5, graniteDark);
   addBox(-6.4, 2.6, 4.0, 0.7, 5.2, 22.0, graniteDark);
   addBox( 6.4, 2.6, 4.0, 0.7, 5.2, 22.0, graniteDark);
-  addBox(-6.0, 4.6, 4.0, 0.2, 0.25, 22.0, brassMetal, 0.6);
-  addBox( 6.0, 4.6, 4.0, 0.2, 0.25, 22.0, brassMetal, 0.6);
+  addBox(-6.0, 4.6, 4.0, 0.2, 0.25, 22.0, brassMetal, 0.65);
+  addBox( 6.0, 4.6, 4.0, 0.2, 0.25, 22.0, brassMetal, 0.65);
 
-  // 4. Garbhagriha Sanctum Architecture (at z = -5.5)
+  // 4. Garbhagriha Sanctum Architecture + Golden Vimana (at z = -5.5)
   addBox(0, 2.8, -7.2, 7.2, 5.6, 4.2, graniteDark);
-  // Sanctum Vimana Golden Tower above Garbhagriha
   for (let v = 0; v < 4; v++) {
     const s = 5.6 - v * 1.1;
-    addBox(0, 6.2 + v * 0.95, -7.2, s, 0.88, s, v % 2 === 0 ? goldMetal : brassMetal, 0.88);
+    addBox(0, 6.2 + v * 0.95, -7.2, s, 0.88, s, v % 2 === 0 ? goldMetal : brassMetal, 0.90);
   }
-  addPyramid(0, 10.0, -7.2, 1.4, 1.4, 1.5, goldMetal, 0.98);
+  addOctagonalColumn(0, 9.9, -7.2, 1.05, 0.18, 1.65, 8, goldMetal, 0.98);
   // Ornate Gold Sanctum Doorway Frame + Peacock Emerald Inlay
-  addBox(-1.68, 2.15, -5.05, 0.40, 4.3, 0.40, goldMetal, 0.94);
-  addBox( 1.68, 2.15, -5.05, 0.40, 4.3, 0.40, goldMetal, 0.94);
-  addBox( 0.0, 4.30, -5.05, 3.9, 0.44, 0.44, goldMetal, 0.94);
+  addOctagonalColumn(-1.68, 0.0, -5.05, 0.22, 0.20, 4.3, 8, goldMetal, 0.95);
+  addOctagonalColumn( 1.68, 0.0, -5.05, 0.22, 0.20, 4.3, 8, goldMetal, 0.95);
+  addBox( 0.0, 4.30, -5.05, 3.9, 0.44, 0.44, goldMetal, 0.95);
   addBox( 0.0, 4.72, -5.05, 2.4, 0.34, 0.34, peacockTeal, 0.45);
-  addPyramid(0.0, 4.90, -5.05, 0.6, 0.4, 0.65, goldMetal, 0.98);
-  // Deep maroon sanctum velvet backdrop
+  addPyramid(0.0, 4.90, -5.05, 0.62, 0.40, 0.68, goldMetal, 0.98);
   addBox(0, 2.15, -6.15, 2.95, 4.1, 0.2, maroonCloth);
 
-  // 5. Sacred Golden Vel on Carved Lotus Granite Pedestal (Hero Centerpiece at z = -5.2)
+  // 5. Sacred Golden Vel on Carved Lotus Granite Pedestal (Hero Centerpiece at z = -5.15)
   addBox(0, 0.35, -5.15, 2.2, 0.70, 1.7, graniteWarm);
   addBox(0, 0.82, -5.15, 1.5, 0.28, 1.25, graniteDark);
-  addBox(0, 1.04, -5.15, 0.96, 0.20, 0.96, brassMetal, 0.92);
+  addOctagonalColumn(0, 0.96, -5.15, 0.56, 0.44, 0.24, 8, brassMetal, 0.94);
   // Golden Prabhavali Sacred Arch behind the Vel
-  addBox(-0.92, 2.45, -5.55, 0.14, 2.7, 0.14, goldMetal, 0.95);
-  addBox( 0.92, 2.45, -5.55, 0.14, 2.7, 0.14, goldMetal, 0.95);
-  addBox( 0.0, 3.82, -5.55, 1.98, 0.18, 0.16, goldMetal, 0.95);
-  // Vel vertical staff
-  addBox(0, 2.18, -5.15, 0.15, 2.18, 0.15, goldMetal, 0.98);
-  // Vel radiant leaf-shaped golden spearhead
-  addPyramid(0, 3.18, -5.15, 0.78, 0.24, 1.12, goldMetal, 1.0);
-  addBox(0, 3.06, -5.15, 0.58, 0.28, 0.20, goldMetal, 1.0);
-  // Sacred Kumkum vermilion tilak & vibhuti stripes on the Vel
-  addBox(0, 3.56, -5.02, 0.34, 0.05, 0.04, jasmine, 0.1);
-  addBox(0, 3.45, -5.01, 0.15, 0.15, 0.05, [0.94, 0.14, 0.14], 0.1);
+  addOctagonalColumn(-0.92, 1.05, -5.55, 0.08, 0.07, 2.75, 6, goldMetal, 0.96);
+  addOctagonalColumn( 0.92, 1.05, -5.55, 0.08, 0.07, 2.75, 6, goldMetal, 0.96);
+  addBox( 0.0, 3.84, -5.55, 2.02, 0.18, 0.16, goldMetal, 0.96);
+  // Vel vertical staff & leaf-shaped golden spearhead
+  addOctagonalColumn(0, 1.15, -5.15, 0.08, 0.07, 2.15, 8, goldMetal, 0.99);
+  addPyramid(0, 3.18, -5.15, 0.80, 0.24, 1.16, goldMetal, 1.0);
+  addBox(0, 3.06, -5.15, 0.60, 0.28, 0.20, goldMetal, 1.0);
+  // Sacred Vibhuti stripes & Kumkum tilak
+  addBox(0, 3.58, -5.01, 0.36, 0.05, 0.04, jasmine, 0.1);
+  addBox(0, 3.45, -5.00, 0.16, 0.16, 0.05, [0.95, 0.14, 0.14], 0.1);
   // Floral garlands draping the Vel
-  addBox(-0.30, 2.52, -5.06, 0.13, 0.92, 0.13, jasmine);
-  addBox( 0.30, 2.52, -5.06, 0.13, 0.92, 0.13, jasmine);
-  addBox( 0.0, 2.00, -5.06, 0.70, 0.15, 0.15, [0.92, 0.18, 0.22]);
-  // Twin Sanctum Kuthuvilakku flanking pedestals
-  addBox(-1.18, 0.65, -4.55, 0.16, 1.25, 0.16, brassMetal, 0.92);
-  addBox( 1.18, 0.65, -4.55, 0.16, 1.25, 0.16, brassMetal, 0.92);
-  addBox(-1.18, 0.12, -4.55, 0.52, 0.22, 0.52, brassMetal, 0.92);
-  addBox( 1.18, 0.12, -4.55, 0.52, 0.22, 0.52, brassMetal, 0.92);
+  addBox(-0.30, 2.52, -5.06, 0.13, 0.94, 0.13, jasmine);
+  addBox( 0.30, 2.52, -5.06, 0.13, 0.94, 0.13, jasmine);
+  addBox( 0.0, 2.00, -5.06, 0.72, 0.15, 0.15, [0.94, 0.18, 0.22]);
 
-  // 6. Theppakulam Sacred Temple Water Tank (at z = -14.2)
-  addBox(0, -0.02, -14.2, 12.0, 0.08, 7.6, waterBlue, 0.88);
-  addBox(0, 0.24, -10.2, 12.6, 0.48, 0.5, graniteWarm);
-  addBox(0, 0.24, -18.2, 12.6, 0.48, 0.5, graniteWarm);
-  addBox(-6.1, 0.24, -14.2, 0.5, 0.48, 8.4, graniteWarm);
-  addBox( 6.1, 0.24, -14.2, 0.5, 0.48, 8.4, graniteWarm);
-  addBox(0, 0.90, -14.2, 1.9, 1.7, 1.9, graniteWarm);
-  addPyramid(0, 1.75, -14.2, 2.2, 2.2, 1.3, goldMetal, 0.90);
+  // 6. Sculpted Peacock (Mayil Vahanam) on Pedestal to the Right of the Sanctum Forecourt
+  const mayilX = 1.65, mayilZ = -3.45;
+  addBox(mayilX, 0.35, mayilZ, 0.82, 0.70, 0.82, graniteWarm);
+  addBox(mayilX, 0.76, mayilZ, 0.64, 0.12, 0.64, brassMetal, 0.88);
+  // Peacock body, neck, head, crest
+  addOctagonalColumn(mayilX, 0.88, mayilZ, 0.24, 0.18, 0.42, 8, peacockBlue, 0.55);
+  addOctagonalColumn(mayilX - 0.08, 1.24, mayilZ + 0.12, 0.08, 0.06, 0.42, 6, peacockTeal, 0.60);
+  addBox(mayilX - 0.12, 1.68, mayilZ + 0.16, 0.14, 0.12, 0.18, peacockBlue, 0.65);
+  addBox(mayilX - 0.18, 1.68, mayilZ + 0.24, 0.06, 0.05, 0.10, goldMetal, 0.95);
+  // Fanned Peacock Tail Plumes (emerald + antique gold ocelli)
+  for (let f = -2; f <= 2; f++) {
+    const fx = mayilX + 0.12 + f * 0.16;
+    const fy = 1.48 - Math.abs(f) * 0.10;
+    addBox(fx, fy, mayilZ - 0.24, 0.14, 0.72, 0.06, f % 2 === 0 ? peacockTeal : peacockBlue, 0.50);
+    addBox(fx, fy + 0.26, mayilZ - 0.20, 0.09, 0.09, 0.05, goldMetal, 0.92);
+  }
+
+  // Twin Sanctum Kuthuvilakku pedestals
+  addOctagonalColumn(-1.18, 0.0, -4.55, 0.26, 0.14, 0.22, 8, brassMetal, 0.92);
+  addOctagonalColumn( 1.18, 0.0, -4.55, 0.26, 0.14, 0.22, 8, brassMetal, 0.92);
+  addOctagonalColumn(-1.18, 0.22, -4.55, 0.07, 0.06, 1.10, 8, brassMetal, 0.92);
+  addOctagonalColumn( 1.18, 0.22, -4.55, 0.07, 0.06, 1.10, 8, brassMetal, 0.92);
+
+  // 7. Theppakulam Sacred Temple Water Tank (at z = -14.2) with Stepped Ghats
+  addBox(0, -0.02, -14.2, 12.2, 0.08, 7.8, waterBlue, 0.86);
+  addBox(0, 0.24, -10.1, 12.8, 0.48, 0.55, graniteWarm);
+  addBox(0, 0.24, -18.3, 12.8, 0.48, 0.55, graniteWarm);
+  addBox(-6.2, 0.24, -14.2, 0.55, 0.48, 8.6, graniteWarm);
+  addBox( 6.2, 0.24, -14.2, 0.55, 0.48, 8.6, graniteWarm);
+  // Central Neerazhi Mandapam inside water tank
+  addBox(0, 0.35, -14.2, 2.5, 0.70, 2.5, graniteDark);
+  addOctagonalColumn(-0.85, 0.70, -13.35, 0.14, 0.12, 1.35, 6, graniteWarm);
+  addOctagonalColumn( 0.85, 0.70, -13.35, 0.14, 0.12, 1.35, 6, graniteWarm);
+  addOctagonalColumn(-0.85, 0.70, -15.05, 0.14, 0.12, 1.35, 6, graniteWarm);
+  addOctagonalColumn( 0.85, 0.70, -15.05, 0.14, 0.12, 1.35, 6, graniteWarm);
+  addPyramid(0, 2.05, -14.2, 2.4, 2.4, 1.35, goldMetal, 0.92);
+
+  // 8. Temple Courtyard Coconut Palms & Sacred Vilva Trees (surrounding outer walls)
+  const treeSpots = [
+    [-9.2, 15.5], [9.2, 15.5], [-9.5, 6.5], [9.5, 6.5],
+    [-9.2, -4.5], [9.2, -4.5], [-9.0, -13.5], [9.0, -13.5]
+  ];
+  for (let ti = 0; ti < treeSpots.length; ti++) {
+    const tx = treeSpots[ti][0], tz = treeSpots[ti][1];
+    addOctagonalColumn(tx, 0.0, tz, 0.26, 0.16, 6.2, 6, palmBark, 0.0);
+    // Lush radiating palm crown
+    addBox(tx, 6.4, tz, 2.6, 0.55, 2.6, foliageGreen, 0.0);
+    addBox(tx, 6.9, tz, 1.7, 0.45, 1.7, [0.18, 0.42, 0.24], 0.0);
+  }
 
   const staticCount = posArr.length / 3;
 
@@ -550,14 +683,14 @@
   }
   pushDynBox(bellData, 0, -0.55, 0, 0.06, 1.1, 0.06, brassMetal, 0.92);
   pushDynBox(bellData, 0, -1.25, 0, 0.44, 0.44, 0.44, goldMetal, 0.98);
-  pushDynBox(bellData, 0, -1.54, 0, 0.66, 0.22, 0.66, goldMetal, 0.98);
+  pushDynBox(bellData, 0, -1.54, 0, 0.68, 0.24, 0.68, goldMetal, 0.98);
   const bellCount = bellData.p.length / 3;
   const bellPosBuf = createBuf(bellData.p);
   const bellNormBuf = createBuf(bellData.n);
   const bellColBuf = createBuf(bellData.c);
   const bellMetalBuf = createBuf(bellData.m);
 
-  // Unit cube for glowing flames, incense motes & flower petals
+  // Unit cube for glowing flames, Shanmukha 6-flame halo, incense, birds & petals
   const uData = { p: [], n: [], c: [], m: [] };
   pushDynBox(uData, 0, 0, 0, 1, 1, 1, [1.0, 1.0, 1.0], 1.0);
   const unitCount = uData.p.length / 3;
@@ -566,7 +699,6 @@
   const unitColBuf = createBuf(uData.c);
   const unitMetalBuf = createBuf(uData.m);
 
-  // Matrix math
   function perspective(fovDeg, aspect, near, far) {
     const f = 1.0 / Math.tan(fovDeg * Math.PI / 360.0);
     const nf = 1 / (near - far);
@@ -628,7 +760,8 @@
   const identMat = identity();
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const qCfg = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.BALANCED;
+    const dpr = Math.min(window.devicePixelRatio || 1, qCfg.maxDpr);
     const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
@@ -642,10 +775,11 @@
   function render(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
     lastTs = now;
-    state.time += dt;
+    const animScale = state.reducedMotion ? 0.15 : 1.0;
+    state.time += dt * animScale;
     resize();
 
-    const lerp = Math.min(1.0, dt * 4.5);
+    const lerp = state.reducedMotion ? 1.0 : Math.min(1.0, dt * 4.5);
     state.camX += (state.targetX - state.camX) * lerp;
     state.camY += (state.targetY - state.camY) * lerp;
     state.camZ += (state.targetZ - state.camZ) * lerp;
@@ -658,10 +792,12 @@
     state.bellSwing += state.bellVel * dt;
 
     const preset = LIGHTING_PRESETS[state.lighting] || LIGHTING_PRESETS.DUSK;
+    const qCfg = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.BALANCED;
+
     gl.clearColor(preset.skyTop[0], preset.skyTop[1], preset.skyTop[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // Pass 0: Atmospheric Sky Gradient Backdrop
+    // Pass 0: Atmospheric Sky Gradient & Clouds
     gl.disable(gl.DEPTH_TEST);
     if (locs.aNormal >= 0) gl.disableVertexAttribArray(locs.aNormal);
     if (locs.aColor >= 0) gl.disableVertexAttribArray(locs.aColor);
@@ -678,7 +814,7 @@
     // Pass 1: 3D Temple Architecture
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(prog);
-    const proj = perspective(state.fov, canvas.width / Math.max(1, canvas.height), 0.1, 95.0);
+    const proj = perspective(state.fov, canvas.width / Math.max(1, canvas.height), 0.1, 105.0);
     const view = makeView(state.camX, state.camY, state.camZ, state.yaw, state.pitch);
 
     gl.uniformMatrix4fv(locs.uProj, false, proj);
@@ -687,12 +823,12 @@
     gl.uniform3fv(locs.uFogColor, preset.fog);
     gl.uniform3fv(locs.uSunColor, preset.sun);
     gl.uniform1f(locs.uAmbient, preset.ambient);
-    gl.uniform1f(locs.uLampStrength, 0.78 + (state.lampsLit / state.maxLamps) * 1.15);
+    gl.uniform1f(locs.uLampStrength, 0.80 + (state.lampsLit / state.maxLamps) * 1.15);
     gl.uniform1f(locs.uEmissive, 0.0);
     gl.uniform3f(locs.uTint, 1.0, 1.0, 1.0);
     gl.uniform1f(locs.uTime, state.time);
 
-    // 1. Static Temple Architecture
+    // 1. Static Temple Architecture + Sculpted Peacock + Palms
     gl.uniformMatrix4fv(locs.uModel, false, identMat);
     bindMesh(staticPosBuf, staticNormBuf, staticColBuf, staticMetalBuf);
     gl.drawArrays(gl.TRIANGLES, 0, staticCount);
@@ -702,10 +838,16 @@
     bindMesh(bellPosBuf, bellNormBuf, bellColBuf, bellMetalBuf);
     gl.drawArrays(gl.TRIANGLES, 0, bellCount);
 
-    // 3. Emissive Glowing Oil Lamp Flames
+    // 3. Fluttering Crimson-Gold Kodimaram Temple Flag
+    bindMesh(unitPosBuf, unitNormBuf, unitColBuf, unitMetalBuf);
+    gl.uniform3f(locs.uTint, 0.88, 0.22, 0.18);
+    const flagWave = Math.sin(state.time * 3.2) * 0.12;
+    gl.uniformMatrix4fv(locs.uModel, false, modelTRS(0.55, 8.55, 11.0, 0.95, 0.42, 0.05, flagWave));
+    gl.drawArrays(gl.TRIANGLES, 0, unitCount);
+
+    // 4. Emissive Glowing Oil Lamp Flames
     gl.uniform1f(locs.uEmissive, 1.0);
     gl.uniform3f(locs.uTint, 1.0, 0.72, 0.20);
-    bindMesh(unitPosBuf, unitNormBuf, unitColBuf, unitMetalBuf);
     let litDrawn = 0;
     for (let z = -3.0; z <= 10.5 && litDrawn < state.lampsLit; z += 3.0) {
       for (const side of [-1, 1]) {
@@ -723,18 +865,46 @@
     gl.uniformMatrix4fv(locs.uModel, false, modelTRS( 1.18, 1.44, -4.55, sFlick, sFlick * 2.3, sFlick, 0));
     gl.drawArrays(gl.TRIANGLES, 0, unitCount);
 
-    // 4. Rising Sacred Incense / Golden Dust Motes
-    gl.uniform3f(locs.uTint, 0.96, 0.82, 0.48);
-    for (let i = 0; i < state.incense.length; i++) {
+    // 5. Shanmukha 6-Flame Radiant Prabhavali Halo (when SHANMUKHA mode selected)
+    if (state.deityMode === 'SHANMUKHA') {
+      gl.uniform3f(locs.uTint, 1.0, 0.84, 0.36);
+      for (let s = 0; s < 6; s++) {
+        const ang = (-0.82 + s * 0.328) * Math.PI;
+        const hx = Math.sin(ang) * 0.92;
+        const hy = 3.15 + Math.cos(ang) * 0.82;
+        const sz = 0.10 + 0.02 * Math.sin(state.time * 6.0 + s);
+        gl.uniformMatrix4fv(locs.uModel, false, modelTRS(hx, hy, -5.45, sz, sz * 1.4, sz, 0));
+        gl.drawArrays(gl.TRIANGLES, 0, unitCount);
+      }
+    }
+
+    // 6. Rising Sacred Incense Motes (scaled by quality tier)
+    const incenseCount = Math.floor(state.incense.length * qCfg.particleScale);
+    gl.uniform3f(locs.uTint, 0.96, 0.84, 0.54);
+    for (let i = 0; i < incenseCount; i++) {
       const m = state.incense[i];
-      m.y += m.speed * dt;
-      if (m.y > 4.8) m.y = 0.6;
-      const mx = m.x + Math.sin(state.time * 1.1 + m.phase) * 0.22;
-      gl.uniformMatrix4fv(locs.uModel, false, modelTRS(mx, m.y, m.z, 0.035, 0.035, 0.035, 0));
+      m.y += m.speed * dt * animScale;
+      if (m.y > 4.9) m.y = 0.6;
+      const mx = m.x + Math.sin(state.time * 1.1 + m.phase) * 0.24;
+      gl.uniformMatrix4fv(locs.uModel, false, modelTRS(mx, m.y, m.z, 0.036, 0.036, 0.036, 0));
       gl.drawArrays(gl.TRIANGLES, 0, unitCount);
     }
 
-    // 5. Falling Jasmine & Hibiscus Flower Petals
+    // 7. Circling Temple Birds High Above Courtyard
+    if (!state.reducedMotion && state.quality !== 'ECO') {
+      gl.uniform3f(locs.uTint, 0.92, 0.88, 0.82);
+      for (let b = 0; b < state.birds.length; b++) {
+        const bird = state.birds[b];
+        const a = state.time * bird.speed + bird.phase;
+        const bx = Math.cos(a) * bird.radius;
+        const bz = Math.sin(a) * bird.radius;
+        const flap = Math.sin(state.time * 7.0 + b) * 0.35;
+        gl.uniformMatrix4fv(locs.uModel, false, modelTRS(bx, bird.height, bz, 0.42, 0.05, 0.14, flap));
+        gl.drawArrays(gl.TRIANGLES, 0, unitCount);
+      }
+    }
+
+    // 8. Falling Jasmine, Hibiscus & Marigold Flower Petals
     for (let i = state.petals.length - 1; i >= 0; i--) {
       const p = state.petals[i];
       p.x += p.vx * dt + Math.sin(state.time * 3 + i) * 0.004;
@@ -745,10 +915,12 @@
         state.petals.splice(i, 1);
         continue;
       }
-      if (p.isRed) {
-        gl.uniform3f(locs.uTint, 0.96, 0.24, 0.26);
+      if (p.kind === 1) {
+        gl.uniform3f(locs.uTint, 0.96, 0.22, 0.26);
+      } else if (p.kind === 2) {
+        gl.uniform3f(locs.uTint, 0.98, 0.62, 0.14);
       } else {
-        gl.uniform3f(locs.uTint, 0.99, 0.95, 0.85);
+        gl.uniform3f(locs.uTint, 0.99, 0.95, 0.86);
       }
       gl.uniformMatrix4fv(locs.uModel, false, modelTRS(p.x, p.y, p.z, 0.11, 0.04, 0.11, state.time * 2.5 + i));
       gl.drawArrays(gl.TRIANGLES, 0, unitCount);
@@ -774,19 +946,17 @@
 
       const cx = w * 0.5 - state.targetYaw * 90;
       const cy = h * 0.50;
-      const aura = ctx.createRadialGradient(cx, cy - 30, 8, cx, cy - 30, 170);
-      aura.addColorStop(0, 'rgba(242,214,138,0.72)');
+      const aura = ctx.createRadialGradient(cx, cy - 30, 8, cx, cy - 30, 180);
+      aura.addColorStop(0, 'rgba(242,214,138,0.74)');
       aura.addColorStop(0.5, 'rgba(229,124,43,0.24)');
       aura.addColorStop(1, 'rgba(10,17,32,0)');
       ctx.fillStyle = aura;
-      ctx.beginPath(); ctx.arc(cx, cy - 30, 170, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy - 30, 180, 0, Math.PI * 2); ctx.fill();
 
-      // Pillars
       ctx.fillStyle = '#3b373b';
       ctx.fillRect(cx - 135, cy - 170, 32, 300);
       ctx.fillRect(cx + 103, cy - 170, 32, 300);
 
-      // Golden Vel silhouette
       ctx.fillStyle = '#e5be62';
       ctx.fillRect(cx - 6, cy - 45, 12, 130);
       ctx.beginPath();

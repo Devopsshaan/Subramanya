@@ -23,11 +23,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -62,10 +62,13 @@ import com.example.R
 import com.example.audio.SacredAudioEngine
 import com.example.data.AdminPublishedContent
 import com.example.data.AppLanguage
+import com.example.data.CinemaItem
 import com.example.data.MuruganCatalog
 import com.example.data.StreamAvailabilityStatus
 import com.example.data.TempleAbode
 import com.example.data.UserDevotionalProfile
+import com.example.ui.components.SacredAudioVisualizer
+import com.example.ui.components.SacredHeroEmbers
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CarvedGranite
@@ -80,6 +83,7 @@ import com.example.ui.theme.SanctumMaroon
 fun HomeScreen(
     profile: UserDevotionalProfile,
     publishedContent: List<AdminPublishedContent>,
+    recommendedCinema: List<CinemaItem>,
     audioEngine: SacredAudioEngine,
     onEnterVirtualTemple: () -> Unit,
     onOpenLiveDarshan: () -> Unit,
@@ -194,13 +198,13 @@ fun HomeScreen(
             }
         }
 
-        // 2. Hero Cinematic Temple Presentation + Enter 3D Temple CTA
+        // 2. Hero Cinematic Temple Presentation + Ambient Temple Lamp Embers
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(290.dp)
+                    .height(296.dp)
                     .clip(MaterialTheme.shapes.large)
                     .border(1.dp, AntiqueGold.copy(alpha = 0.5f), MaterialTheme.shapes.large)
                     .clickable(onClick = onEnterVirtualTemple)
@@ -217,12 +221,16 @@ fun HomeScreen(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    MidnightNavy.copy(alpha = 0.25f),
-                                    MidnightNavy.copy(alpha = 0.50f),
+                                    MidnightNavy.copy(alpha = 0.22f),
+                                    MidnightNavy.copy(alpha = 0.48f),
                                     MidnightNavy.copy(alpha = 0.94f)
                                 )
                             )
                         )
+                )
+                SacredHeroEmbers(
+                    reducedMotion = profile.reducedMotionEnabled,
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 Surface(
@@ -234,7 +242,7 @@ fun HomeScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                 ) {
                     Text(
-                        text = "TODAY'S DARSHAN · VIRTUAL 3D SANCTUM",
+                        text = "VIRTUAL 3D SANCTUM 3.0 · SHANMUKHA & VEL",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrightGold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -254,7 +262,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Walk through carved granite mandapams, ring sacred bells, light brass deepams, and offer flowers.",
+                        text = "Walk through carved octagonal granite mandapams, toggle Vel or Shanmukha darshan, ring sacred bells, and light brass deepams.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -309,7 +317,7 @@ fun HomeScreen(
             }
         }
 
-        // 3. Daily Mantra & Instant Chant Card
+        // 3. Daily Mantra & Instant Chant Card with Audio Visualizer
         item {
             val mantra = MuruganCatalog.dailyMantra
             val isMantraPlaying = audioState.isPlaying && audioState.activeTrackId == mantra.id
@@ -327,11 +335,20 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "DAILY MANTRA · SHADAKSHARA",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AntiqueGold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "DAILY MANTRA · SHADAKSHARA",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AntiqueGold
+                            )
+                            if (isMantraPlaying) {
+                                SacredAudioVisualizer(
+                                    isPlaying = true,
+                                    reducedMotion = profile.reducedMotionEnabled,
+                                    barCount = 5
+                                )
+                            }
+                        }
                         Text(
                             text = "${profile.japaTodayCount}/${profile.japaTarget} Today",
                             style = MaterialTheme.typography.labelMedium,
@@ -406,11 +423,11 @@ fun HomeScreen(
             }
         }
 
-        // 4. Continue Kanda Sashti Kavasam Card
+        // 4. Continue Scripture Academy Card
         item {
             val currentVerse = MuruganCatalog.scriptureVerses[readIdx]
             SectionHeader(
-                title = "Continue Kavasam Academy",
+                title = "Continue Scripture Academy",
                 actionText = "Open Academy",
                 onAction = onOpenKavasam
             )
@@ -480,11 +497,76 @@ fun HomeScreen(
             }
         }
 
-        // 5. Live Darshan Strip
+        // 5. Personalised Devotional Recommendations (respects user privacy toggle)
+        if (profile.personalizationEnabled && recommendedCinema.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Recommended For You",
+                    actionText = "All Cinema",
+                    onAction = onOpenCinema
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(recommendedCinema, key = { "rec_${it.id}" }) { item ->
+                        Surface(
+                            onClick = onOpenCinema,
+                            shape = MaterialTheme.shapes.medium,
+                            color = MidnightElevated,
+                            modifier = Modifier
+                                .width(220.dp)
+                                .border(1.dp, PeacockLight.copy(alpha = 0.35f), MaterialTheme.shapes.medium)
+                        ) {
+                            Column {
+                                Box(modifier = Modifier.height(104.dp).fillMaxWidth()) {
+                                    Image(
+                                        painter = painterResource(id = item.posterRes),
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = SanctumMaroon.copy(alpha = 0.9f),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = item.format.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrightGold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = item.category.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PeacockLight,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = BrightGold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Live Darshan Strip (12 global & Indian shrines)
         item {
             SectionHeader(
                 title = "Official Temple Darshan",
-                actionText = "All Temples",
+                actionText = "All 12 Temples",
                 onAction = onOpenLiveDarshan
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -492,7 +574,7 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(MuruganCatalog.liveDarshanChannels.take(5), key = { it.id }) { channel ->
+                items(MuruganCatalog.liveDarshanChannels.take(6), key = { it.id }) { channel ->
                     Surface(
                         onClick = onOpenLiveDarshan,
                         shape = MaterialTheme.shapes.medium,
@@ -510,13 +592,16 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 val badgeColor = when (channel.status) {
-                                    StreamAvailabilityStatus.OFFICIAL_CHANNEL -> PeacockEmerald
+                                    StreamAvailabilityStatus.LIVE -> PeacockEmerald
+                                    StreamAvailabilityStatus.UPCOMING -> AntiqueGold
                                     StreamAvailabilityStatus.OFFLINE -> CarvedGranite
                                     StreamAvailabilityStatus.RECORDED -> SanctumMaroon
+                                    StreamAvailabilityStatus.SOURCE_UNAVAILABLE -> Color(0xFF455A64)
                                 }
+                                val badgeTextColor = if (channel.status == StreamAvailabilityStatus.UPCOMING) MidnightNavy else Color.White
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = badgeColor.copy(alpha = 0.92f),
+                                    color = badgeColor.copy(alpha = 0.94f),
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(8.dp)
@@ -524,7 +609,7 @@ fun HomeScreen(
                                     Text(
                                         text = channel.status.badgeText,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
+                                        color = badgeTextColor,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
@@ -550,7 +635,7 @@ fun HomeScreen(
             }
         }
 
-        // 6. Explore Arupadai Veedu (Six Sacred Abodes)
+        // 7. Explore Arupadai Veedu (Six Sacred Abodes)
         item {
             SectionHeader(
                 title = "Arupadai Veedu ($visitedCount/6 Visited)",
@@ -572,7 +657,7 @@ fun HomeScreen(
             }
         }
 
-        // 7. Devotional Cinema & Festival Quick Tiles
+        // 8. Devotional Cinema & Festival Quick Tiles
         item {
             Row(
                 modifier = Modifier
@@ -592,7 +677,7 @@ fun HomeScreen(
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_devotional_cinema_1797411545272),
+                            painter = painterResource(id = R.drawable.tiruchendur_seashore_gopuram_1797415740113),
                             contentDescription = "Devotional Cinema",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -620,7 +705,7 @@ fun HomeScreen(
                                 color = BrightGold
                             )
                             Text(
-                                text = "Shorts, Skanda Purana & Saints",
+                                text = "10 Collections · Shorts & Films",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -669,7 +754,7 @@ fun HomeScreen(
             }
         }
 
-        // 8. AI Hindu Knowledge Assistant Banner
+        // 9. AI Hindu Knowledge Assistant Banner
         item {
             Surface(
                 onClick = onOpenAiAssistant,
@@ -702,12 +787,12 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Hindu Knowledge Assistant",
+                            text = "Hindu Knowledge AI 3.0",
                             style = MaterialTheme.typography.titleMedium,
                             color = BrightGold
                         )
                         Text(
-                            text = "Ask source-grounded questions on Murugan, scriptures, Kavasam verses & festivals in ${currentLang.displayName}.",
+                            text = "Ask by voice or text with verified RAG scripture citations, study plans, and quizzes in ${currentLang.displayName}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -721,7 +806,7 @@ fun HomeScreen(
             }
         }
 
-        // 9. Recently Added Admin-Published Content (live from Firestore)
+        // 10. Recently Added Admin-Published Content (approved in Firestore)
         if (publishedContent.isNotEmpty()) {
             item {
                 SectionHeader(

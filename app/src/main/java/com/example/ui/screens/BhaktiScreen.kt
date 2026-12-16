@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,17 +33,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Diversity3
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
@@ -53,6 +63,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,16 +73,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.audio.SacredAudioEngine
 import com.example.data.AppLanguage
 import com.example.data.DevotionalJournalEntry
 import com.example.data.MuruganCatalog
 import com.example.data.ScriptureVerse
 import com.example.data.UserDevotionalProfile
+import com.example.ui.components.JapaMalaProgressRing
+import com.example.ui.components.SacredAudioVisualizer
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CarvedGranite
@@ -82,12 +96,14 @@ import com.example.ui.theme.PeacockLight
 import com.example.ui.theme.SaffronFlame
 import com.example.ui.theme.SanctumMaroon
 import com.example.viewmodel.AiAssistantUiState
+import com.example.viewmodel.AiModelPreference
+import com.example.viewmodel.AiStudyMode
 import com.example.viewmodel.DataUiState
 import com.example.viewmodel.HinduAiAssistantViewModel
 
 enum class BhaktiSubTab(val label: String) {
-    KAVASAM("Kavasam & Thiruppugazh"),
-    SADHANA("108 Japa & Sadhana"),
+    KAVASAM("Scripture Academy"),
+    SADHANA("108 Japa & Family"),
     AUDIO("Devotional Audio"),
     AI_GUIDE("AI Scripture Guide")
 }
@@ -176,10 +192,12 @@ fun BhaktiScreen(
             )
             BhaktiSubTab.AUDIO -> DevotionalAudioSection(
                 language = currentLang,
+                reducedMotion = profile.reducedMotionEnabled,
                 audioEngine = audioEngine
             )
             BhaktiSubTab.AI_GUIDE -> HinduAiAssistantSection(
                 language = currentLang,
+                audioEngine = audioEngine,
                 aiViewModel = aiViewModel,
                 onSaveAnswer = onSaveAiAnswer
             )
@@ -199,7 +217,14 @@ private fun KavasamAcademySection(
 ) {
     val audioState by audioEngine.state.collectAsState()
     var filterWork by remember { mutableStateOf("All") }
-    val works = listOf("All", "Kanda Sashti Kavasam", "Thiruppugazh", "Bookmarked")
+    val works = listOf(
+        "All",
+        "Kanda Sashti Kavasam",
+        "Thiruppugazh",
+        "Subramanya Bhujangam",
+        "Tirumurugatruppadai",
+        "Bookmarked"
+    )
     val verses = remember(filterWork, bookmarkedIds) {
         when (filterWork) {
             "All" -> MuruganCatalog.scriptureVerses
@@ -214,7 +239,6 @@ private fun KavasamAcademySection(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Language quick switcher for meanings (6 Indian & English languages)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,7 +260,6 @@ private fun KavasamAcademySection(
                     }
                 }
 
-                // Work filter + speed & repeat bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -258,7 +281,6 @@ private fun KavasamAcademySection(
                     }
                 }
 
-                // Playback speed + repeat controls
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MidnightElevated,
@@ -269,7 +291,10 @@ private fun KavasamAcademySection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text("Speed:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             listOf(0.75f, 1.0f, 1.25f).forEach { spd ->
                                 FilterChip(
@@ -299,7 +324,7 @@ private fun KavasamAcademySection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "No bookmarked verses yet. Tap the bookmark icon on any Kavasam or Thiruppugazh verse to save it here.",
+                        text = "No bookmarked verses yet. Tap the bookmark icon on any classical Murugan hymn verse to save it here.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp)
@@ -391,7 +416,6 @@ private fun VerseStudyCard(
                 }
             }
 
-            // Original Tamil classical verse
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = SanctumMaroon.copy(alpha = 0.5f),
@@ -417,7 +441,6 @@ private fun VerseStudyCard(
                 color = PeacockLight
             )
 
-            // Selected language meaning
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = CarvedGranite.copy(alpha = 0.7f),
@@ -482,7 +505,8 @@ private fun DailySadhanaSection(
 ) {
     var journalTitle by remember { mutableStateOf("") }
     var journalBody by remember { mutableStateOf("") }
-    var journalMantra by remember { mutableStateOf("Om Saravana Bhava") }
+    val journalMantra = "Om Saravana Bhava"
+    var expandedFamilyId by remember { mutableStateOf<String?>(MuruganCatalog.familyRoutines.firstOrNull()?.id) }
 
     val target = profile.japaTarget.coerceAtLeast(1L)
     val progress = (profile.japaTodayCount.toFloat() / target.toFloat()).coerceIn(0f, 1f)
@@ -491,7 +515,7 @@ private fun DailySadhanaSection(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 108 Japa Counter Medallion
+        // 108 Japa Counter Medallion with visual Mala Progress Ring
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -512,42 +536,52 @@ private fun DailySadhanaSection(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Box(
-                        modifier = Modifier
-                            .size(188.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(SanctumMaroon, MidnightNavy)
-                                )
-                            )
-                            .border(3.dp, AntiqueGold, CircleShape)
-                            .clickable {
-                                audioEngine.triggerHaptic(22L)
-                                if (profile.japaTodayCount + 1 == target) {
-                                    audioEngine.playTempleBell()
-                                }
-                                onIncrementJapa()
-                            }
-                            .testTag("japa_counter_button"),
+                        modifier = Modifier.size(216.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "${profile.japaTodayCount}",
-                                style = MaterialTheme.typography.displayLarge,
-                                color = BrightGold
-                            )
-                            Text(
-                                text = "of $target Japa",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "TAP TO CHANT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SaffronFlame
-                            )
+                        JapaMalaProgressRing(
+                            progress = progress,
+                            reducedMotion = profile.reducedMotionEnabled,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(176.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(SanctumMaroon, MidnightNavy)
+                                    )
+                                )
+                                .border(1.5.dp, AntiqueGold.copy(alpha = 0.65f), CircleShape)
+                                .clickable {
+                                    audioEngine.triggerHaptic(22L)
+                                    if (profile.japaTodayCount + 1 == target) {
+                                        audioEngine.playTempleBell()
+                                    }
+                                    onIncrementJapa()
+                                }
+                                .testTag("japa_counter_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${profile.japaTodayCount}",
+                                    style = MaterialTheme.typography.displayLarge,
+                                    color = BrightGold
+                                )
+                                Text(
+                                    text = "of $target Japa",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "TAP TO CHANT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SaffronFlame
+                                )
+                            }
                         }
                     }
 
@@ -578,7 +612,96 @@ private fun DailySadhanaSection(
             }
         }
 
-        // Gentle Daily Prayer Reminder Card (non-guilt, user controlled)
+        // Family Devotional Experiences
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MidnightElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, PeacockLight.copy(alpha = 0.35f), MaterialTheme.shapes.large)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Diversity3, null, tint = PeacockLight, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Family Devotional Journeys", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    }
+                    Text(
+                        text = "Guided routines designed for parents, elders, and children to pray, chant, and learn together.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MuruganCatalog.familyRoutines.forEach { routine ->
+                        val expanded = expandedFamilyId == routine.id
+                        Surface(
+                            onClick = { expandedFamilyId = if (expanded) null else routine.id },
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (expanded) SanctumMaroon.copy(alpha = 0.65f) else CarvedGranite.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(routine.title, style = MaterialTheme.typography.titleSmall, color = BrightGold)
+                                        Text(
+                                            text = "${routine.durationMinutes} min · ${routine.audienceLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AntiqueGold
+                                        )
+                                    }
+                                    Text(
+                                        text = if (expanded) "Hide" else "Steps",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PeacockLight
+                                    )
+                                }
+                                if (expanded) {
+                                    Text(
+                                        text = routine.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    routine.steps.forEach { step ->
+                                        Text(
+                                            text = step,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                audioEngine.playTempleBell()
+                                                audioEngine.playRecitation(
+                                                    trackId = routine.id,
+                                                    title = routine.title,
+                                                    text = routine.closingMantra,
+                                                    language = AppLanguage.ENGLISH,
+                                                    withDroneHz = 130.81
+                                                )
+                                            },
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.6f)),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Filled.PlayArrow, null, tint = BrightGold, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Chant Closing Mantra", color = BrightGold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Gentle Daily Prayer Reminder Card
         item {
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -670,13 +793,12 @@ private fun DailySadhanaSection(
                     ) {
                         Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save Reflection to Cloud")
+                        Text("Save Reflection")
                     }
                 }
             }
         }
 
-        // Journal entries list
         when (journalState) {
             is DataUiState.Loading -> item {
                 Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -690,7 +812,7 @@ private fun DailySadhanaSection(
                 if (journalState.data.isEmpty()) {
                     item {
                         Text(
-                            text = "Your devotional journal is ready. Entries sync securely to your private cloud profile.",
+                            text = "Your devotional journal is ready. Entries sync securely when signed in with Google.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -731,6 +853,7 @@ private fun DailySadhanaSection(
 @Composable
 private fun DevotionalAudioSection(
     language: AppLanguage,
+    reducedMotion: Boolean,
     audioEngine: SacredAudioEngine
 ) {
     val audioState by audioEngine.state.collectAsState()
@@ -759,8 +882,14 @@ private fun DevotionalAudioSection(
                             Text("Sleep Timer & Controls", style = MaterialTheme.typography.titleSmall, color = BrightGold)
                         }
                         if (audioState.isPlaying || audioState.droneActive) {
-                            OutlinedButton(onClick = { audioEngine.stopAll() }) {
-                                Text("Stop All", color = BrightGold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SacredAudioVisualizer(
+                                    isPlaying = true,
+                                    reducedMotion = reducedMotion
+                                )
+                                OutlinedButton(onClick = { audioEngine.stopAll() }) {
+                                    Text("Stop All", color = BrightGold)
+                                }
                             }
                         }
                     }
@@ -827,7 +956,12 @@ private fun DevotionalAudioSection(
                     }
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(track.category.uppercase(), style = MaterialTheme.typography.labelSmall, color = PeacockLight)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(track.category.uppercase(), style = MaterialTheme.typography.labelSmall, color = PeacockLight)
+                            if (playing) {
+                                SacredAudioVisualizer(isPlaying = true, reducedMotion = reducedMotion, barCount = 5)
+                            }
+                        }
                         Text(track.title, style = MaterialTheme.typography.titleSmall, color = BrightGold)
                         Text(track.durationLabel, style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
                         Spacer(modifier = Modifier.height(3.dp))
@@ -842,22 +976,163 @@ private fun DevotionalAudioSection(
 @Composable
 private fun HinduAiAssistantSection(
     language: AppLanguage,
+    audioEngine: SacredAudioEngine,
     aiViewModel: HinduAiAssistantViewModel,
     onSaveAnswer: (String, String, AppLanguage) -> Unit
 ) {
+    val context = LocalContext.current
     val messages by aiViewModel.messages.collectAsState()
     val uiState by aiViewModel.uiState.collectAsState()
+    val activeMode by aiViewModel.studyMode.collectAsState()
+    val modelPref by aiViewModel.modelPreference.collectAsState()
+    val audioState by audioEngine.state.collectAsState()
+
     var promptInput by remember { mutableStateOf("") }
+    var isListeningVoice by remember { mutableStateOf(false) }
+    var voiceStatusNote by remember { mutableStateOf<String?>(null) }
+
+    val speechRecognizer = remember(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(speechRecognizer) {
+        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isListeningVoice = true
+                voiceStatusNote = "Listening in ${language.displayName}..."
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                isListeningVoice = false
+            }
+            override fun onError(error: Int) {
+                isListeningVoice = false
+                voiceStatusNote = "Voice recognition unavailable right now — type your question below."
+            }
+            override fun onResults(results: Bundle?) {
+                isListeningVoice = false
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) {
+                    promptInput = spoken
+                    voiceStatusNote = null
+                    aiViewModel.askQuestion(spoken, language)
+                    promptInput = ""
+                } else {
+                    voiceStatusNote = "Did not catch speech — please try again or type."
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (partial.isNotBlank()) promptInput = partial
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        onDispose {
+            runCatching { speechRecognizer?.destroy() }
+        }
+    }
+
+    fun startVoiceListening() {
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            voiceStatusNote = "On-device speech recognition is not installed on this device."
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.bcp47Tag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        runCatching {
+            recognizer.startListening(intent)
+        }.onFailure {
+            isListeningVoice = false
+            voiceStatusNote = "Unable to start microphone listening."
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceListening()
+        } else {
+            voiceStatusNote = "Microphone permission declined — you can still type any question below."
+        }
+    }
 
     val quickPrompts = listOf(
         "Who is Lord Subramanya?",
         "What is the meaning of Kanda Sashti Kavasam?",
-        "What is the significance of Thaipusam?",
-        "Explain the six sacred Arupadai Veedu abodes",
-        "What is the story of Saint Arunagirinathar?"
+        "Explain the symbolism of the Vel, Peacock, Valli & Deivanai",
+        "Create a 7-day study plan on the Six Arupadai Veedu",
+        "How does Bhagavad Gita Chapter 10 mention Skanda?"
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Study Mode & Model Selector Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MidnightElevated)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiStudyMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = activeMode == mode,
+                        onClick = { aiViewModel.selectStudyMode(mode) },
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SanctumMaroon,
+                            selectedLabelColor = BrightGold,
+                            containerColor = CarvedGranite,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.testTag("ai_mode_${mode.name.lowercase()}")
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiModelPreference.entries.forEach { pref ->
+                        FilterChip(
+                            selected = modelPref == pref,
+                            onClick = { aiViewModel.selectModelPreference(pref) },
+                            label = { Text(pref.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PeacockEmerald,
+                                selectedLabelColor = BrightGold,
+                                containerColor = MidnightNavy,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                }
+                if (messages.isNotEmpty()) {
+                    OutlinedButton(onClick = { aiViewModel.clearConversation() }) {
+                        Text("New Chat", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                    }
+                }
+            }
+        }
+
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
@@ -877,13 +1152,13 @@ private fun HinduAiAssistantSection(
                                 Icon(Icons.Filled.AutoAwesome, null, tint = PeacockLight, modifier = Modifier.size(22.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Source-Grounded Hindu Knowledge Guide",
+                                    text = "Hindu Knowledge AI 3.0 · Verified RAG",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = BrightGold
                                 )
                             }
                             Text(
-                                text = "Ask about Lord Murugan, Skanda Purana, Thiruppugazh, temple architecture, or festivals. Responses cite authentic traditions in ${language.displayName} (${language.nativeLabel}).",
+                                text = "Grounded in verified Hindu scripture summaries (Skanda Purana, Tirumurugatruppadai, Thiruppugazh, Bhagavad Gita, Subramanya Bhujangam). Never fabricates verse numbers. Responds in ${language.displayName} (${language.nativeLabel}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -908,6 +1183,7 @@ private fun HinduAiAssistantSection(
             }
 
             items(messages, key = { it.id }) { turn ->
+                val isReadingThis = audioState.isPlaying && audioState.activeTrackId == turn.id
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = if (turn.isUser) SanctumMaroon else MidnightElevated,
@@ -921,10 +1197,18 @@ private fun HinduAiAssistantSection(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = if (turn.isUser) "YOU" else "HINDU KNOWLEDGE ASSISTANT",
+                            text = if (turn.isUser) "YOU · ${turn.modeLabel.uppercase()}" else "HINDU KNOWLEDGE ASSISTANT · ${turn.modeLabel.uppercase()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (turn.isUser) AntiqueGold else PeacockLight
                         )
+                        if (!turn.isUser && turn.retrievedSources.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Grounded in: ${turn.retrievedSources.joinToString(" · ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AntiqueGold
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = turn.text,
@@ -932,17 +1216,45 @@ private fun HinduAiAssistantSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (!turn.isUser && turn.questionForSave.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { onSaveAnswer(turn.questionForSave, turn.text, language) },
-                                border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("save_ai_answer_button")
-                            ) {
-                                Icon(Icons.Filled.Save, null, tint = BrightGold, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Answer", color = BrightGold)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onSaveAnswer(turn.questionForSave, turn.text, language) },
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("save_ai_answer_button")
+                                ) {
+                                    Icon(Icons.Filled.Save, null, tint = BrightGold, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Save", color = BrightGold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isReadingThis) {
+                                            audioEngine.stopAll()
+                                        } else {
+                                            audioEngine.playRecitation(
+                                                trackId = turn.id,
+                                                title = "AI Scripture Answer",
+                                                text = turn.text.take(1600),
+                                                language = language,
+                                                withDroneHz = null
+                                            )
+                                        }
+                                    },
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, PeacockLight.copy(alpha = 0.55f)),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isReadingThis) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "Read Answer Aloud",
+                                        tint = PeacockLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isReadingThis) "Stop" else "Read Aloud", color = PeacockLight)
+                                }
                             }
                         }
                     }
@@ -957,7 +1269,7 @@ private fun HinduAiAssistantSection(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = AntiqueGold, strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Consulting scriptural traditions...", style = MaterialTheme.typography.bodySmall, color = BrightGold)
+                        Text("Consulting verified Hindu knowledge base...", style = MaterialTheme.typography.bodySmall, color = BrightGold)
                     }
                 }
                 is AiAssistantUiState.Streaming -> item {
@@ -993,18 +1305,62 @@ private fun HinduAiAssistantSection(
             }
         }
 
-        // Input Composer
+        if (voiceStatusNote != null) {
+            Text(
+                text = voiceStatusNote!!,
+                style = MaterialTheme.typography.labelSmall,
+                color = SaffronFlame,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MidnightElevated)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+
+        // Input Composer with Voice Mic + Send
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MidnightElevated)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isListeningVoice) SaffronFlame else CarvedGranite
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isListeningVoice) {
+                            runCatching { speechRecognizer?.stopListening() }
+                            isListeningVoice = false
+                            voiceStatusNote = null
+                        } else {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic) {
+                                startVoiceListening()
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("ai_voice_button")
+                ) {
+                    Icon(
+                        imageVector = if (isListeningVoice) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (isListeningVoice) "Stop Voice Input" else "Ask by Voice",
+                        tint = if (isListeningVoice) MidnightNavy else AntiqueGold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             OutlinedTextField(
                 value = promptInput,
                 onValueChange = { promptInput = it },
-                placeholder = { Text("Ask about Murugan, scriptures, temples...") },
+                placeholder = { Text(activeMode.hint, maxLines = 1) },
                 singleLine = true,
                 colors = templeTextFieldColors(),
                 modifier = Modifier

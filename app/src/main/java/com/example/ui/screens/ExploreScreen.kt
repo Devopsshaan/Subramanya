@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Movie
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.TempleHindu
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,6 +74,7 @@ import com.example.data.CinemaFormat
 import com.example.data.CinemaItem
 import com.example.data.FestivalEvent
 import com.example.data.MuruganCatalog
+import com.example.data.SevaBookingRequest
 import com.example.data.TempleAbode
 import com.example.data.UserDevotionalProfile
 import com.example.ui.theme.AntiqueGold
@@ -82,12 +86,13 @@ import com.example.ui.theme.PeacockEmerald
 import com.example.ui.theme.PeacockLight
 import com.example.ui.theme.SaffronFlame
 import com.example.ui.theme.SanctumMaroon
+import com.example.viewmodel.DataUiState
 
 enum class ExploreSubTab(val label: String) {
     ARUPADAI("Arupadai Veedu"),
     CINEMA("Cinema & Shorts"),
     FESTIVALS("Festivals"),
-    BOOKINGS("Temple Connect")
+    BOOKINGS("Seva & Connect")
 }
 
 @Composable
@@ -96,8 +101,11 @@ fun ExploreScreen(
     initialTempleId: String?,
     profile: UserDevotionalProfile,
     publishedContent: List<AdminPublishedContent>,
+    bookingRequestsState: DataUiState<List<SevaBookingRequest>>,
     onToggleTempleVisited: (String) -> Unit,
     onMarkVideoWatched: (String) -> Unit,
+    onCreateBookingRequest: (String, String, String, String, String, String, String, String) -> Unit,
+    onCancelBookingRequest: (String) -> Unit,
     onEnterVirtualTemple: () -> Unit,
     onOpenLiveDarshan: () -> Unit
 ) {
@@ -144,7 +152,7 @@ fun ExploreScreen(
                 color = AntiqueGold
             )
             Text(
-                text = "Pilgrimage, Cinema & Festivals",
+                text = "Pilgrimage, Cinema & Temple Seva",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -189,6 +197,10 @@ fun ExploreScreen(
                 publishedContent = publishedContent
             )
             ExploreSubTab.BOOKINGS -> TempleConnectDirectory(
+                bookingRequestsState = bookingRequestsState,
+                defaultDevoteeName = profile.displayName,
+                onCreateBookingRequest = onCreateBookingRequest,
+                onCancelBookingRequest = onCancelBookingRequest,
                 onSelectTemple = { selectedTemple = it }
             )
         }
@@ -359,9 +371,7 @@ private fun TempleDetailView(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, MidnightNavy))
-                        )
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, MidnightNavy)))
                 )
                 Surface(
                     shape = CircleShape,
@@ -422,11 +432,7 @@ private fun TempleDetailView(
                         .height(48.dp)
                         .testTag("mark_temple_visited_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Filled.CheckCircle, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (visited) "Explored ✓" else "Mark Explored")
                 }
@@ -440,12 +446,7 @@ private fun TempleDetailView(
                     border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.6f)),
                     modifier = Modifier.height(48.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Directions,
-                        contentDescription = null,
-                        tint = BrightGold,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Filled.Directions, null, tint = BrightGold, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Maps", color = BrightGold)
                 }
@@ -471,11 +472,7 @@ private fun TempleDetailView(
                         .border(1.dp, AntiqueGold.copy(alpha = 0.4f), MaterialTheme.shapes.medium)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "AUTHORISED TEMPLE SERVICES",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AntiqueGold
-                        )
+                        Text("AUTHORISED TEMPLE SERVICES", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = temple.bookingDisclosure,
@@ -487,15 +484,10 @@ private fun TempleDetailView(
                             Button(
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(temple.officialBookingUrl))
-                                        )
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(temple.officialBookingUrl)))
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AntiqueGold,
-                                    contentColor = MidnightNavy
-                                ),
+                                colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = MidnightNavy),
                                 modifier = Modifier.height(48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
@@ -531,11 +523,7 @@ private fun DetailInfoBlock(title: String, body: String) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall, color = BrightGold)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Text(text = body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -546,10 +534,20 @@ private fun DevotionalCinemaList(
     watchedIds: List<String>,
     onOpenCinema: (CinemaItem) -> Unit
 ) {
+    var selectedFormat by remember { mutableStateOf<CinemaFormat?>(null) }
+    var selectedCollection by remember { mutableStateOf("All") }
+
     val adminVideos = remember(publishedContent) {
         publishedContent
-            .filter { it.contentType == AdminContentType.CINEMA_VIDEO.name && it.visibility == "PUBLIC" }
+            .filter {
+                it.contentType == AdminContentType.CINEMA_VIDEO.name &&
+                    it.visibility == "PUBLIC" &&
+                    it.approvalStatus == "APPROVED"
+            }
             .map { item ->
+                val safeUrl = item.mediaUrl.trim().takeIf {
+                    it.startsWith("https://") && !it.contains("/results?search_query=")
+                } ?: "https://hrce.tn.gov.in"
                 CinemaItem(
                     id = "admin_${item.id}",
                     title = item.title,
@@ -558,22 +556,72 @@ private fun DevotionalCinemaList(
                     durationLabel = item.subtitle.ifBlank { "Curated Feature" },
                     synopsis = item.description.ifBlank { "Published via Murugan Bhakti Admin Studio." },
                     chapters = listOf("00:00 · Featured Devotional Chapter"),
-                    subtitleLines = mapOf(
-                        AppLanguage.ENGLISH to listOf(item.description.ifBlank { item.title })
-                    ),
-                    referenceUrl = item.mediaUrl.ifBlank { "https://www.youtube.com/results?search_query=${item.title}" },
+                    subtitleLines = mapOf(AppLanguage.ENGLISH to listOf(item.description.ifBlank { item.title })),
+                    referenceUrl = safeUrl,
                     posterRes = R.drawable.img_devotional_cinema_1797411545272,
                     adminManaged = true
                 )
             }
     }
     val allItems = adminVideos + MuruganCatalog.cinemaCatalog
+    val collections = remember(allItems) { listOf("All") + allItems.map { it.category }.distinct() }
+
+    val filtered = remember(allItems, selectedFormat, selectedCollection) {
+        allItems.filter { item ->
+            (selectedFormat == null || item.format == selectedFormat) &&
+                (selectedCollection == "All" || item.category == selectedCollection)
+        }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(allItems, key = { it.id }) { item ->
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedFormat == null,
+                        onClick = { selectedFormat = null },
+                        label = { Text("All Formats", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    CinemaFormat.entries.forEach { fmt ->
+                        FilterChip(
+                            selected = selectedFormat == fmt,
+                            onClick = { selectedFormat = fmt },
+                            label = { Text(fmt.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    collections.forEach { col ->
+                        FilterChip(
+                            selected = selectedCollection == col,
+                            onClick = { selectedCollection = col },
+                            label = { Text(col, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SanctumMaroon,
+                                selectedLabelColor = BrightGold,
+                                containerColor = CarvedGranite,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        items(filtered, key = { it.id }) { item ->
             val watched = item.id in watchedIds
             Surface(
                 onClick = { onOpenCinema(item) },
@@ -756,7 +804,7 @@ private fun CinemaPlayerView(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Watch Full Video")
+                        Text("Official Heritage Link")
                     }
                     OutlinedButton(
                         onClick = { showSubtitles = !showSubtitles },
@@ -809,7 +857,11 @@ private fun CinemaPlayerView(
 private fun FestivalCalendarList(publishedContent: List<AdminPublishedContent>) {
     val adminFestivals = remember(publishedContent) {
         publishedContent
-            .filter { it.contentType == AdminContentType.FESTIVAL.name && it.visibility == "PUBLIC" }
+            .filter {
+                it.contentType == AdminContentType.FESTIVAL.name &&
+                    it.visibility == "PUBLIC" &&
+                    it.approvalStatus == "APPROVED"
+            }
             .map { item ->
                 FestivalEvent(
                     id = "admin_${item.id}",
@@ -838,7 +890,7 @@ private fun FestivalCalendarList(publishedContent: List<AdminPublishedContent>) 
                     .border(0.8.dp, AntiqueGold.copy(alpha = 0.35f), MaterialTheme.shapes.medium)
             ) {
                 Text(
-                    text = "Regional Panchangam Note: Hindu lunar festival dates vary by sunrise, timezone, and Vakyam / Thirukanitha traditions. Exact annual dates are verified through regional Panchangams and the Admin Calendar Studio rather than hardcoded for future years.",
+                    text = "Regional Panchangam Note: Hindu lunar festival dates vary by sunrise, timezone, and Vakyam / Thirukanitha traditions. Exact annual dates are verified through regional Panchangams and the Admin Calendar Studio.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp)
@@ -856,47 +908,21 @@ private fun FestivalCalendarList(publishedContent: List<AdminPublishedContent>) 
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.CalendarMonth,
-                            contentDescription = null,
-                            tint = SaffronFlame,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Filled.CalendarMonth, null, tint = SaffronFlame, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = fest.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrightGold,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Text(fest.name, style = MaterialTheme.typography.titleMedium, color = BrightGold, modifier = Modifier.weight(1f))
                         if (fest.adminVerified) {
                             Icon(Icons.Filled.Verified, "Admin Verified", tint = PeacockLight, modifier = Modifier.size(18.dp))
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = fest.tamilMonthAndTithi,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AntiqueGold
-                    )
+                    Text(fest.tamilMonthAndTithi, style = MaterialTheme.typography.labelMedium, color = AntiqueGold)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = fest.significance,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Text(fest.significance, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Observance: ${fest.observanceTips}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Observance: ${fest.observanceTips}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = fest.calendarNote,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PeacockLight
-                    )
+                    Text(fest.calendarNote, style = MaterialTheme.typography.labelSmall, color = PeacockLight)
                 }
             }
         }
@@ -904,8 +930,19 @@ private fun FestivalCalendarList(publishedContent: List<AdminPublishedContent>) 
 }
 
 @Composable
-private fun TempleConnectDirectory(onSelectTemple: (TempleAbode) -> Unit) {
+private fun TempleConnectDirectory(
+    bookingRequestsState: DataUiState<List<SevaBookingRequest>>,
+    defaultDevoteeName: String,
+    onCreateBookingRequest: (String, String, String, String, String, String, String, String) -> Unit,
+    onCancelBookingRequest: (String) -> Unit,
+    onSelectTemple: (TempleAbode) -> Unit
+) {
     val context = LocalContext.current
+    var selectedSeva by remember { mutableStateOf(MuruganCatalog.templeSevaOptions.first()) }
+    var devoteeName by remember { mutableStateOf(defaultDevoteeName) }
+    var gotra by remember { mutableStateOf("") }
+    var nakshatra by remember { mutableStateOf("") }
+    var preferredDate by remember { mutableStateOf("") }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -920,20 +957,12 @@ private fun TempleConnectDirectory(onSelectTemple: (TempleAbode) -> Unit) {
                     .border(1.dp, AntiqueGold.copy(alpha = 0.45f), MaterialTheme.shapes.large)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "TRANSPARENT TEMPLE BOOKING POLICY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AntiqueGold
-                    )
+                    Text("TRANSPARENT TEMPLE COMMERCE FOUNDATION", style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Seva Sankalpam Draft + Official HR&CE Handoff", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Direct Official Portal Integration Only",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BrightGold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Murugan Bhakti never fabricates puja receipts or claims physical offerings were performed without authorized temple fulfillment. Tap any shrine below to open its official HR&CE / Temple Trust booking portal or directions directly.",
+                        text = "Prepare your devotee name, gotra, and nakshatra here as a saved draft (DRAFT_PENDING_PORTAL), then finalize payment and receive your official receipt directly on the temple's authorized HR&CE / Trust portal. Murugan Bhakti never fabricates puja confirmations.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -941,6 +970,172 @@ private fun TempleConnectDirectory(onSelectTemple: (TempleAbode) -> Unit) {
             }
         }
 
+        // Structured Seva Sankalpam Draft Composer
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MidnightElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AntiqueGold.copy(alpha = 0.35f), MaterialTheme.shapes.large)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Prepare Seva Request Draft", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MuruganCatalog.templeSevaOptions.forEach { opt ->
+                            FilterChip(
+                                selected = selectedSeva.id == opt.id,
+                                onClick = { selectedSeva = opt },
+                                label = { Text(opt.templeName.substringBefore(" "), style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${selectedSeva.templeName} · ${selectedSeva.sevaName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PeacockLight
+                    )
+                    Text(
+                        text = selectedSeva.feeDisclosure,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = devoteeName,
+                        onValueChange = { devoteeName = it },
+                        label = { Text("Devotee Name") },
+                        singleLine = true,
+                        colors = templeTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth().testTag("seva_devotee_name_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = gotra,
+                            onValueChange = { gotra = it },
+                            label = { Text("Gotra (Optional)") },
+                            singleLine = true,
+                            colors = templeTextFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = nakshatra,
+                            onValueChange = { nakshatra = it },
+                            label = { Text("Nakshatra") },
+                            singleLine = true,
+                            colors = templeTextFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = preferredDate,
+                        onValueChange = { preferredDate = it },
+                        label = { Text("Preferred Date / Festival (e.g., Next Krithigai)") },
+                        singleLine = true,
+                        colors = templeTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onCreateBookingRequest(
+                                selectedSeva.templeId,
+                                selectedSeva.templeName,
+                                selectedSeva.sevaName,
+                                devoteeName,
+                                gotra,
+                                nakshatra,
+                                preferredDate,
+                                selectedSeva.officialPortalUrl
+                            )
+                            gotra = ""
+                            nakshatra = ""
+                            preferredDate = ""
+                        },
+                        enabled = devoteeName.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = MidnightNavy),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_seva_draft_button")
+                    ) {
+                        Text("Save Seva Draft (Pending Official Portal)")
+                    }
+                }
+            }
+        }
+
+        // Saved Seva Drafts
+        when (bookingRequestsState) {
+            is DataUiState.Loading -> item {
+                Box(modifier = Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = AntiqueGold)
+                }
+            }
+            is DataUiState.Error -> item {
+                Text(bookingRequestsState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            is DataUiState.Success -> {
+                if (bookingRequestsState.data.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Your Seva Sankalpam Drafts (${bookingRequestsState.data.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold
+                        )
+                    }
+                    items(bookingRequestsState.data, key = { it.id }) { req ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MidnightElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.8.dp, PeacockLight.copy(alpha = 0.4f), MaterialTheme.shapes.medium)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(req.status, style = MaterialTheme.typography.labelSmall, color = SaffronFlame)
+                                        Text("${req.templeName} · ${req.sevaName}", style = MaterialTheme.typography.titleSmall, color = BrightGold)
+                                    }
+                                    IconButton(onClick = { onCancelBookingRequest(req.id) }) {
+                                        Icon(Icons.Filled.Delete, "Remove Draft", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Text(
+                                    text = "Devotee: ${req.devoteeName}" +
+                                        (if (req.gotra.isNotBlank()) " · Gotra: ${req.gotra}" else "") +
+                                        (if (req.nakshatra.isNotBlank()) " · Star: ${req.nakshatra}" else ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(req.officialPortalUrl)))
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PeacockEmerald, contentColor = BrightGold),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Complete on Official Portal")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Official Arupadai Veedu Directory
+        item {
+            Text("Official HR&CE Temple Directory", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+        }
         items(MuruganCatalog.arupadaiVeedu, key = { "connect_${it.id}" }) { temple ->
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -961,11 +1156,7 @@ private fun TempleConnectDirectory(onSelectTemple: (TempleAbode) -> Unit) {
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = temple.bookingDisclosure,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text(temple.bookingDisclosure, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -977,7 +1168,7 @@ private fun TempleConnectDirectory(onSelectTemple: (TempleAbode) -> Unit) {
                             colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = MidnightNavy),
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("Official Seva Link")
+                            Text("Official Portal")
                         }
                         OutlinedButton(
                             onClick = { onSelectTemple(temple) },

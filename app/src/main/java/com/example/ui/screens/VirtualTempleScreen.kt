@@ -19,7 +19,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -63,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.audio.SacredAudioEngine
+import com.example.ui.components.SacredHeroEmbers
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightElevated
@@ -84,19 +85,21 @@ import com.example.ui.theme.SaffronFlame
 import com.example.ui.theme.SanctumMaroon
 
 private val TEMPLE_ZONES = listOf(
-    "Rajagopuram",
-    "Mandapam",
-    "Prakaram",
-    "Sanctum Vel",
-    "Theppakulam"
+    "Sanctum Vel" to 3,
+    "Rajagopuram" to 0,
+    "Mandapam" to 1,
+    "Prakaram" to 2,
+    "Theppakulam" to 4
 )
 
 private val LIGHTING_MODES = listOf("DAWN", "NOON", "DUSK", "NIGHT")
+private val QUALITY_TIERS = listOf("ECO", "BALANCED", "ULTRA")
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun VirtualTempleScreen(
     audioEngine: SacredAudioEngine,
+    reducedMotion: Boolean = false,
     onBack: () -> Unit,
     onStartJourney: () -> Unit
 ) {
@@ -107,10 +110,14 @@ fun VirtualTempleScreen(
     var use2DFallback by remember { mutableStateOf(false) }
     var selectedZone by remember { mutableIntStateOf(3) }
     var lightingIdx by remember { mutableIntStateOf(2) }
+    var qualityIdx by remember { mutableIntStateOf(1) }
+    var shanmukhaHalo by remember { mutableStateOf(true) }
     var lampsLitCount by remember { mutableIntStateOf(6) }
     var flowerOfferings by remember { mutableIntStateOf(0) }
     var showInfoDialog by remember { mutableStateOf(false) }
-    var statusFeedback by remember { mutableStateOf("Virtual 3D Temple · Drag to look, pinch to zoom · Inspired by South Indian Murugan shrines") }
+    var statusFeedback by remember {
+        mutableStateOf("Artistic 3D Representation · Drag to look, pinch to zoom · Sculpted granite & brass PBR")
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -135,8 +142,10 @@ fun VirtualTempleScreen(
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 val mode = LIGHTING_MODES[lightingIdx]
+                                val q = QUALITY_TIERS[qualityIdx]
+                                val deity = if (shanmukhaHalo) "SHANMUKHA" else "VEL"
                                 view?.evaluateJavascript(
-                                    "window.templeApi && (window.templeApi.setZone($selectedZone), window.templeApi.setLighting('$mode'));",
+                                    "window.templeApi && (window.templeApi.setZone($selectedZone), window.templeApi.setLighting('$mode'), window.templeApi.setQuality('$q'), window.templeApi.setDeityMode('$deity'), window.templeApi.setReducedMotion($reducedMotion));",
                                     null
                                 )
                             }
@@ -155,11 +164,12 @@ fun VirtualTempleScreen(
                 selectedZone = selectedZone,
                 lampsLit = lampsLitCount,
                 flowerOfferings = flowerOfferings,
-                lightingMode = LIGHTING_MODES[lightingIdx]
+                lightingMode = LIGHTING_MODES[lightingIdx],
+                reducedMotion = reducedMotion
             )
         }
 
-        // Top Floating Navigation & Disclosure Bar
+        // Top Floating Navigation, Quality & Deity Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -174,7 +184,7 @@ fun VirtualTempleScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MidnightNavy.copy(alpha = 0.78f),
+                    color = MidnightNavy.copy(alpha = 0.80f),
                     modifier = Modifier.border(1.dp, AntiqueGold.copy(alpha = 0.45f), CircleShape)
                 ) {
                     IconButton(
@@ -189,7 +199,70 @@ fun VirtualTempleScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Deity Presentation Toggle (Shanmukha Halo / Sacred Vel)
+                    Surface(
+                        onClick = {
+                            shanmukhaHalo = !shanmukhaHalo
+                            val mode = if (shanmukhaHalo) "SHANMUKHA" else "VEL"
+                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setDeityMode('$mode');", null)
+                            statusFeedback = if (shanmukhaHalo) {
+                                "Shanmukha 6-Flame Prabhavali Halo illuminated · Artistic representation"
+                            } else {
+                                "Sacred Golden Vel Sanctum presentation · Artistic representation"
+                            }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MidnightNavy.copy(alpha = 0.82f),
+                        modifier = Modifier
+                            .border(1.dp, AntiqueGold.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                            .testTag("temple_deity_mode_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, "Deity Presentation", tint = BrightGold, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (shanmukhaHalo) "Shanmukha" else "Vel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrightGold
+                            )
+                        }
+                    }
+
+                    // 3D Quality Tier Selector (ECO / BALANCED / ULTRA)
+                    if (!use2DFallback) {
+                        Surface(
+                            onClick = {
+                                qualityIdx = (qualityIdx + 1) % QUALITY_TIERS.size
+                                val q = QUALITY_TIERS[qualityIdx]
+                                webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setQuality('$q');", null)
+                                statusFeedback = "3D Graphics Quality set to $q"
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            color = MidnightNavy.copy(alpha = 0.82f),
+                            modifier = Modifier
+                                .border(1.dp, PeacockLight.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                .testTag("temple_quality_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Tune, "3D Quality", tint = PeacockLight, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = QUALITY_TIERS[qualityIdx].lowercase().replaceFirstChar { it.uppercase() },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PeacockLight
+                                )
+                            }
+                        }
+                    }
+
+                    // 2D / 3D Switch
                     Surface(
                         onClick = { use2DFallback = !use2DFallback },
                         shape = RoundedCornerShape(20.dp),
@@ -199,19 +272,19 @@ fun VirtualTempleScreen(
                             .testTag("toggle_2d_3d_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ViewInAr,
                                 contentDescription = "Switch 3D or 2D Mode",
                                 tint = AntiqueGold,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (use2DFallback) "Switch to 3D" else "2D Mode",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (use2DFallback) "3D" else "2D",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -219,7 +292,7 @@ fun VirtualTempleScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = MidnightNavy.copy(alpha = 0.78f),
+                        color = MidnightNavy.copy(alpha = 0.80f),
                         modifier = Modifier.border(1.dp, AntiqueGold.copy(alpha = 0.45f), CircleShape)
                     ) {
                         IconButton(
@@ -238,10 +311,9 @@ fun VirtualTempleScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Disclosure pill
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MidnightNavy.copy(alpha = 0.74f),
+                color = MidnightNavy.copy(alpha = 0.76f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(0.8.dp, AntiqueGold.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
@@ -271,20 +343,19 @@ fun VirtualTempleScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 5 Explorable Sacred Zone Waypoints
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TEMPLE_ZONES.forEachIndexed { idx, label ->
+                TEMPLE_ZONES.forEach { (label, zoneId) ->
                     FilterChip(
-                        selected = selectedZone == idx,
+                        selected = selectedZone == zoneId,
                         onClick = {
-                            selectedZone = idx
-                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setZone($idx);", null)
-                            statusFeedback = "Exploring $label · Virtual sacred architecture"
+                            selectedZone = zoneId
+                            webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.setZone($zoneId);", null)
+                            statusFeedback = "Exploring $label · Artistic South Indian sacred architecture"
                         },
                         label = {
                             Text(
@@ -300,16 +371,15 @@ fun VirtualTempleScreen(
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
-                            selected = selectedZone == idx,
+                            selected = selectedZone == zoneId,
                             borderColor = AntiqueGold.copy(alpha = 0.3f),
                             selectedBorderColor = AntiqueGold
                         ),
-                        modifier = Modifier.testTag("temple_zone_$idx")
+                        modifier = Modifier.testTag("temple_zone_$zoneId")
                     )
                 }
             }
 
-            // Sacred Action Bar: Ring Bell, Light Diya, Offer Flowers, Lighting, Audio
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -322,7 +392,7 @@ fun VirtualTempleScreen(
                     onClick = {
                         audioEngine.playTempleBell()
                         webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.ringBell();", null)
-                        statusFeedback = "Temple bell reverberates across the pillared mandapam"
+                        statusFeedback = "Bronze temple bell echoes through the octagonal granite mandapam"
                     }
                 )
                 TempleActionPill(
@@ -334,7 +404,7 @@ fun VirtualTempleScreen(
                         audioEngine.triggerHaptic(28L)
                         lampsLitCount = if (lampsLitCount >= 18) 6 else lampsLitCount + 2
                         webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.lightDiya();", null)
-                        statusFeedback = "Virtual brass oil diya lit ($lampsLitCount glowing) · Personal devotional gesture"
+                        statusFeedback = "Virtual brass kuthuvilakku lit ($lampsLitCount glowing) · Personal devotion"
                     }
                 )
                 TempleActionPill(
@@ -346,7 +416,7 @@ fun VirtualTempleScreen(
                         audioEngine.triggerHaptic(20L)
                         flowerOfferings++
                         webViewRef?.evaluateJavascript("window.templeApi && window.templeApi.offerFlowers();", null)
-                        statusFeedback = "Virtual jasmine & hibiscus offered ($flowerOfferings) · Not a physical temple ritual"
+                        statusFeedback = "Jasmine, marigold & hibiscus offered ($flowerOfferings) · Virtual gesture"
                     }
                 )
                 TempleActionPill(
@@ -369,7 +439,7 @@ fun VirtualTempleScreen(
                     onClick = {
                         audioEngine.toggleTanpuraDrone(130.81)
                         statusFeedback = if (!audioState.droneActive) {
-                            "Sacred tanpura ambient drone active"
+                            "Sacred acoustic tanpura drone active"
                         } else {
                             "Ambient temple audio muted"
                         }
@@ -385,7 +455,7 @@ fun VirtualTempleScreen(
             containerColor = MidnightElevated,
             title = {
                 Text(
-                    text = "Virtual Murugan Temple",
+                    text = "Virtual Murugan Temple 3.0",
                     style = MaterialTheme.typography.headlineMedium,
                     color = AntiqueGold
                 )
@@ -393,12 +463,12 @@ fun VirtualTempleScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "This interactive 3D environment is artistically inspired by classical South Indian Dravidian Murugan temples—featuring a stepped Rajagopuram, carved granite mandapam, hanging kuthuvilakku oil lamps, Garbhagriha Vel sanctum, and Theppakulam tank.",
+                        text = "Inspired by classical Dravidian Murugan shrines: a 7-tiered Rajagopuram, octagonal fluted granite pillars, sculpted Mayil (Peacock), Shanmukha 6-flame Prabhavali halo, hanging brass lamps, and animated Theppakulam courtyard tank.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Authenticity Note: This is a virtual devotional reconstruction, not a live camera broadcast or exact replica of a specific physical shrine. Virtual bells, diyas, and flowers are personal contemplative gestures.",
+                        text = "Authenticity Note: This is an artistic 3D devotional reconstruction—not a live camera broadcast or exact replica of a physical temple idol. Use the Live Darshan tab for official temple feeds.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -465,18 +535,20 @@ private fun Temple2DFallbackScene(
     selectedZone: Int,
     lampsLit: Int,
     flowerOfferings: Int,
-    lightingMode: String
+    lightingMode: String,
+    reducedMotion: Boolean
 ) {
     val imageRes = when (selectedZone) {
-        0, 1 -> R.drawable.img_hero_murugan_temple_1797411539352
-        2 -> R.drawable.img_devotional_cinema_1797411545272
+        0 -> R.drawable.tiruchendur_seashore_gopuram_1797415740113
+        1 -> R.drawable.shanmukha_peacock_sanctum_1797415739243
+        2 -> R.drawable.img_hero_murugan_temple_1797411539352
         4 -> R.drawable.img_arupadai_palani_1797411543242
         else -> R.drawable.img_sanctum_vel_darshan_1797411544777
     }
     val infinite = rememberInfiniteTransition(label = "lampGlow")
     val glowAlpha by infinite.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.45f,
+        initialValue = 0.18f,
+        targetValue = if (reducedMotion) 0.24f else 0.42f,
         animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
         label = "glowAlpha"
     )
@@ -484,7 +556,7 @@ private fun Temple2DFallbackScene(
         "DAWN" -> SaffronFlame.copy(alpha = 0.14f)
         "NOON" -> BrightGold.copy(alpha = 0.08f)
         "NIGHT" -> MidnightNavy.copy(alpha = 0.45f)
-        else -> SanctumMaroon.copy(alpha = 0.20f)
+        else -> SanctumMaroon.copy(alpha = 0.18f)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -494,11 +566,7 @@ private fun Temple2DFallbackScene(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(tintOverlay)
-        )
+        Box(modifier = Modifier.fillMaxSize().background(tintOverlay))
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -509,6 +577,7 @@ private fun Temple2DFallbackScene(
                     )
                 )
         )
+        SacredHeroEmbers(reducedMotion = reducedMotion)
         AnimatedVisibility(
             visible = flowerOfferings > 0,
             modifier = Modifier

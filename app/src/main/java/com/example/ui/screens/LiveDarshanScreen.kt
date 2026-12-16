@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -31,10 +33,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,65 +105,164 @@ fun LiveDarshanScreen(
 
     if (embeddedChannel != null) {
         val active = embeddedChannel!!
-        BackHandler { embeddedChannel = null }
+        var isFullScreen by remember { mutableStateOf(false) }
+        var webErrorMessage by remember { mutableStateOf<String?>(null) }
+        var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+        BackHandler {
+            if (isFullScreen) isFullScreen = false else embeddedChannel = null
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MidnightNavy)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MidnightElevated)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { embeddedChannel = null }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close Stream Portal",
-                        tint = AntiqueGold
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = active.templeName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = BrightGold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${active.status.badgeText} · Official Authorized Portal",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PeacockLight
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.officialChannelUrl)))
-                        }
-                    }
+            if (!isFullScreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MidnightElevated)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open in Browser or YouTube",
-                        tint = AntiqueGold
-                    )
+                    IconButton(onClick = { embeddedChannel = null }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Close Stream Portal",
+                            tint = AntiqueGold
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = active.templeName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = BrightGold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${active.status.badgeText} · ${active.status.detailLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PeacockLight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { isFullScreen = true }) {
+                        Icon(
+                            imageVector = Icons.Filled.Fullscreen,
+                            contentDescription = "Full Screen Portal",
+                            tint = AntiqueGold
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.officialWebsiteUrl)))
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open in External Browser",
+                            tint = AntiqueGold
+                        )
+                    }
                 }
             }
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        webViewClient = WebViewClient()
-                        loadUrl(active.embedUrl)
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            webViewClient = object : WebViewClient() {
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        webErrorMessage = error?.description?.toString()
+                                            ?: "Unable to load temple portal right now."
+                                    }
+                                }
+                            }
+                            loadUrl(active.embedUrl)
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                if (isFullScreen) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MidnightNavy.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                    ) {
+                        IconButton(onClick = { isFullScreen = false }) {
+                            Icon(
+                                imageVector = Icons.Filled.FullscreenExit,
+                                contentDescription = "Exit Full Screen",
+                                tint = BrightGold
+                            )
+                        }
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                }
+
+                if (webErrorMessage != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MidnightElevated,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp)
+                            .border(1.dp, AntiqueGold.copy(alpha = 0.5f), MaterialTheme.shapes.large)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Filled.WifiOff, null, tint = AntiqueGold, modifier = Modifier.size(36.dp))
+                            Text("Temple Portal Unreachable", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                            Text(
+                                text = webErrorMessage ?: "Check your internet connection and retry.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        webErrorMessage = null
+                                        webViewRef?.reload()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AntiqueGold, contentColor = MidnightNavy),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Retry")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.officialWebsiteUrl)))
+                                        }
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Open Browser", color = BrightGold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return
     }
@@ -173,7 +277,7 @@ fun LiveDarshanScreen(
         item {
             Column {
                 Text(
-                    text = "LIVE DARSHAN DIRECTORY",
+                    text = "LIVE DARSHAN 3.0 · 12 MURUGAN SHRINES",
                     style = MaterialTheme.typography.labelMedium,
                     color = AntiqueGold
                 )
@@ -192,7 +296,7 @@ fun LiveDarshanScreen(
                         .border(0.8.dp, AntiqueGold.copy(alpha = 0.3f), MaterialTheme.shapes.medium)
                 ) {
                     Text(
-                        text = "Authenticity Policy: We link directly to official HR&CE temple portals and verified YouTube channels. Offline feeds are clearly marked OFFLINE—recorded videos are never misrepresented as LIVE.",
+                        text = "Authenticity Policy: Zero generic search redirects. Every temple links directly to its official HR&CE or Temple Trust portal with honest status badges (LIVE, UPCOMING, OFFLINE, RECORDED ARCHIVE, or SOURCE UNAVAILABLE).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
@@ -266,10 +370,10 @@ fun LiveDarshanScreen(
                     onToggleFavorite = { onToggleFavorite(channel.id) },
                     onVerify = { onVerifyPortal(channel) },
                     onOpenInApp = { embeddedChannel = channel },
-                    onOpenYouTube = {
+                    onOpenExternal = {
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(channel.officialChannelUrl))
+                                Intent(Intent.ACTION_VIEW, Uri.parse(channel.officialWebsiteUrl))
                             )
                         }
                     }
@@ -287,7 +391,7 @@ private fun LiveDarshanCard(
     onToggleFavorite: () -> Unit,
     onVerify: () -> Unit,
     onOpenInApp: () -> Unit,
-    onOpenYouTube: () -> Unit
+    onOpenExternal: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -306,10 +410,14 @@ private fun LiveDarshanCard(
                     modifier = Modifier.fillMaxSize()
                 )
                 val badgeBg = when (channel.status) {
-                    StreamAvailabilityStatus.OFFICIAL_CHANNEL -> PeacockEmerald
+                    StreamAvailabilityStatus.LIVE -> PeacockEmerald
+                    StreamAvailabilityStatus.UPCOMING -> AntiqueGold
                     StreamAvailabilityStatus.OFFLINE -> CarvedGranite
                     StreamAvailabilityStatus.RECORDED -> SanctumMaroon
+                    StreamAvailabilityStatus.SOURCE_UNAVAILABLE -> Color(0xFF455A64)
                 }
+                val badgeFg = if (channel.status == StreamAvailabilityStatus.UPCOMING) MidnightNavy else Color.White
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = badgeBg.copy(alpha = 0.94f),
@@ -324,14 +432,14 @@ private fun LiveDarshanCard(
                         Icon(
                             imageVector = Icons.Filled.LiveTv,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = badgeFg,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = channel.status.badgeText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
+                            color = badgeFg
                         )
                     }
                 }
@@ -378,6 +486,11 @@ private fun LiveDarshanCard(
                     text = "${channel.location} · ${channel.language}",
                     style = MaterialTheme.typography.labelMedium,
                     color = AntiqueGold
+                )
+                Text(
+                    text = channel.status.detailLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PeacockLight
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -446,18 +559,29 @@ private fun LiveDarshanCard(
                             .height(48.dp)
                     ) {
                         Text(
-                            text = if (channel.status == StreamAvailabilityStatus.OFFLINE) "Official Portal" else "Watch Portal",
+                            text = when (channel.status) {
+                                StreamAvailabilityStatus.LIVE -> "Watch Live"
+                                StreamAvailabilityStatus.RECORDED -> "Official Archive"
+                                else -> "Open Portal"
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
 
                     OutlinedButton(
-                        onClick = onOpenYouTube,
+                        onClick = onOpenExternal,
                         shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.55f)),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Text("YouTube", color = BrightGold, style = MaterialTheme.typography.labelMedium)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open Official Website",
+                            tint = BrightGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Site", color = BrightGold, style = MaterialTheme.typography.labelMedium)
                     }
 
                     Surface(

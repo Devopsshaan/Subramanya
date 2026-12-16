@@ -39,7 +39,9 @@ enum class AdminContentType(val label: String) {
     LIVE_STREAM("Live Darshan"),
     CINEMA_VIDEO("Devotional Cinema"),
     FESTIVAL("Festival Calendar"),
-    AUDIO_TRACK("Devotional Audio");
+    AUDIO_TRACK("Devotional Audio"),
+    SCRIPTURE("Scripture Verse"),
+    TEMPLE("Temple Listing");
 
     companion object {
         fun fromRaw(raw: String?): AdminContentType =
@@ -61,6 +63,8 @@ data class UserDevotionalProfile(
     val reminderEnabled: Boolean = false,
     val reminderTime: String = "06:00",
     val subscriptionTier: String = SubscriptionTier.FREE.name,
+    val personalizationEnabled: Boolean = true,
+    val reducedMotionEnabled: Boolean = false,
     val visitedTemples: List<String> = emptyList(),
     val favoriteStreamIds: List<String> = emptyList(),
     val bookmarkedVerseIds: List<String> = emptyList(),
@@ -96,6 +100,24 @@ data class SavedAiAnswer(
 
 @Keep
 @IgnoreExtraProperties
+data class SevaBookingRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val templeId: String = "",
+    val templeName: String = "",
+    val sevaName: String = "",
+    val devoteeName: String = "",
+    val gotra: String = "",
+    val nakshatra: String = "",
+    val preferredDate: String = "",
+    val status: String = "DRAFT_PENDING_PORTAL",
+    val officialPortalUrl: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class AdminPublishedContent(
     @DocumentId val id: String = "",
     val contentType: String = AdminContentType.LIVE_STREAM.name,
@@ -107,9 +129,22 @@ data class AdminPublishedContent(
     val mediaUrl: String = "",
     val status: String = "PUBLISHED",
     val visibility: String = "PUBLIC",
+    val approvalStatus: String = "APPROVED",
+    val aiAssisted: Boolean = false,
     val publishedBy: String = "",
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAuditLog(
+    @DocumentId val id: String = "",
+    val actorUid: String = "",
+    val action: String = "",
+    val targetType: String = "",
+    val targetTitle: String = "",
+    val createdAt: Timestamp? = null
 )
 
 data class TempleAbode(
@@ -134,10 +169,12 @@ data class TempleAbode(
     @DrawableRes val imageRes: Int
 )
 
-enum class StreamAvailabilityStatus(val badgeText: String) {
-    OFFICIAL_CHANNEL("OFFICIAL CHANNEL"),
-    OFFLINE("OFFLINE"),
-    RECORDED("RECORDED ARCHIVE")
+enum class StreamAvailabilityStatus(val badgeText: String, val detailLabel: String) {
+    LIVE("LIVE NOW", "Admin-verified live temple broadcast"),
+    UPCOMING("UPCOMING", "Scheduled daily puja broadcast window"),
+    OFFLINE("OFFLINE", "Outside live broadcast hours"),
+    RECORDED("RECORDED ARCHIVE", "Official recorded temple archive (not live)"),
+    SOURCE_UNAVAILABLE("SOURCE UNAVAILABLE", "No public live camera stream; official portal available")
 }
 
 data class LiveDarshanChannel(
@@ -149,6 +186,8 @@ data class LiveDarshanChannel(
     val officialWebsiteUrl: String,
     val officialChannelUrl: String,
     val embedUrl: String,
+    val videoId: String? = null,
+    val recordedArchiveUrl: String? = null,
     val status: StreamAvailabilityStatus,
     val language: String,
     val dailySchedule: String,
@@ -211,4 +250,24 @@ data class FestivalEvent(
     val observanceTips: String,
     val calendarNote: String,
     val adminVerified: Boolean = false
+)
+
+data class FamilyJourneyRoutine(
+    val id: String,
+    val title: String,
+    val durationMinutes: Int,
+    val audienceLabel: String,
+    val description: String,
+    val steps: List<String>,
+    val closingMantra: String
+)
+
+data class TempleSevaOption(
+    val id: String,
+    val templeId: String,
+    val templeName: String,
+    val sevaName: String,
+    val timingNote: String,
+    val officialPortalUrl: String,
+    val feeDisclosure: String
 )

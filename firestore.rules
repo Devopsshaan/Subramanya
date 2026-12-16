@@ -32,6 +32,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (
           'email' in request.auth.token &&
@@ -66,6 +67,8 @@ service cloud.firestore {
              data.reminderEnabled is bool &&
              data.reminderTime is string && data.reminderTime.size() >= 1 && data.reminderTime.size() <= 16 &&
              data.subscriptionTier is string && data.subscriptionTier in ['FREE', 'SANDBOX_PREMIUM'] &&
+             (!('personalizationEnabled' in data) || data.personalizationEnabled is bool) &&
+             (!('reducedMotionEnabled' in data) || data.reducedMotionEnabled is bool) &&
              isValidStringList(data.visitedTemples, 20) &&
              isValidStringList(data.favoriteStreamIds, 30) &&
              isValidStringList(data.bookmarkedVerseIds, 50) &&
@@ -95,8 +98,24 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSevaBookingRequest(data, expectedUid) {
+      return data.userId is string &&
+             data.userId == expectedUid &&
+             data.templeId is string && data.templeId.size() <= 64 &&
+             data.templeName is string && data.templeName.size() >= 1 && data.templeName.size() <= 120 &&
+             data.sevaName is string && data.sevaName.size() >= 1 && data.sevaName.size() <= 120 &&
+             data.devoteeName is string && data.devoteeName.size() >= 1 && data.devoteeName.size() <= 100 &&
+             data.gotra is string && data.gotra.size() <= 64 &&
+             data.nakshatra is string && data.nakshatra.size() <= 64 &&
+             data.preferredDate is string && data.preferredDate.size() <= 32 &&
+             data.status is string && data.status == 'DRAFT_PENDING_PORTAL' &&
+             data.officialPortalUrl is string && data.officialPortalUrl.size() <= 400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidAdminPublishedContent(data) {
-      return data.contentType is string && data.contentType in ['LIVE_STREAM', 'CINEMA_VIDEO', 'FESTIVAL', 'AUDIO_TRACK'] &&
+      return data.contentType is string && data.contentType in ['LIVE_STREAM', 'CINEMA_VIDEO', 'FESTIVAL', 'AUDIO_TRACK', 'SCRIPTURE', 'TEMPLE'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
              data.subtitle is string && data.subtitle.size() <= 240 &&
              data.description is string && data.description.size() <= 1200 &&
@@ -105,9 +124,21 @@ service cloud.firestore {
              data.mediaUrl is string && data.mediaUrl.size() <= 500 &&
              data.status is string && data.status in ['PUBLISHED', 'DRAFT', 'OFFLINE', 'LIVE'] &&
              data.visibility is string && data.visibility in ['PUBLIC', 'ADMIN_ONLY'] &&
+             data.approvalStatus is string && data.approvalStatus in ['PENDING_REVIEW', 'APPROVED', 'REJECTED'] &&
+             data.aiAssisted is bool &&
+             (data.visibility != 'PUBLIC' || data.approvalStatus == 'APPROVED') &&
              data.publishedBy is string && data.publishedBy.size() >= 1 && data.publishedBy.size() <= 128 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminAuditLog(data, expectedActorUid) {
+      return data.actorUid is string &&
+             data.actorUid == expectedActorUid &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 40 &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40 &&
+             data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 140 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // --- COLLECTION RULES ---
@@ -127,7 +158,8 @@ service cloud.firestore {
                          'userId', 'displayName', 'preferredLanguage',
                          'japaCountTotal', 'japaTodayCount', 'japaTarget',
                          'readingStreakDays', 'reminderEnabled', 'reminderTime',
-                         'subscriptionTier', 'visitedTemples', 'favoriteStreamIds',
+                         'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
+                         'visitedTemples', 'favoriteStreamIds',
                          'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -135,10 +167,13 @@ service cloud.firestore {
                          'userId', 'displayName', 'preferredLanguage',
                          'japaCountTotal', 'japaTodayCount', 'japaTarget',
                          'readingStreakDays', 'reminderEnabled', 'reminderTime',
-                         'subscriptionTier', 'visitedTemples', 'favoriteStreamIds',
+                         'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
+                         'visitedTemples', 'favoriteStreamIds',
                          'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                          'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().personalizationEnabled is bool &&
+                       incoming().reducedMotionEnabled is bool &&
                        isValidUserDevotionalProfile(incoming(), userId);
 
       allow update: if isValidId(userId) &&
@@ -146,12 +181,13 @@ service cloud.firestore {
                        isValidUserDevotionalProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action: Update devotional preferences & profile progress
+                         // Action: Update devotional preferences, accessibility, privacy & progress
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'displayName', 'preferredLanguage',
                            'japaCountTotal', 'japaTodayCount', 'japaTarget',
                            'readingStreakDays', 'reminderEnabled', 'reminderTime',
-                           'subscriptionTier', 'visitedTemples', 'favoriteStreamIds',
+                           'subscriptionTier', 'personalizationEnabled', 'reducedMotionEnabled',
+                           'visitedTemples', 'favoriteStreamIds',
                            'bookmarkedVerseIds', 'kavasamLastVerseIndex', 'watchedVideoIds',
                            'updatedAt'
                          ])
@@ -202,11 +238,45 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(answerId) && isOwner(userId);
       }
+
+      match /booking_requests/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+                         isValidId(requestId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'templeId', 'templeName', 'sevaName',
+                           'devoteeName', 'gotra', 'nakshatra', 'preferredDate',
+                           'status', 'officialPortalUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'templeId', 'templeName', 'sevaName',
+                           'devoteeName', 'gotra', 'nakshatra', 'preferredDate',
+                           'status', 'officialPortalUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSevaBookingRequest(incoming(), userId);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(requestId) &&
+                         isOwner(userId) &&
+                         isValidSevaBookingRequest(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'devoteeName', 'gotra', 'nakshatra', 'preferredDate', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(requestId) && isOwner(userId);
+      }
     }
 
     match /published_content/{contentId} {
-      allow get: if isValidId(contentId) && isSignedIn() && (existing().visibility == 'PUBLIC' || isAdmin());
-      allow list: if isSignedIn() && (resource.data.visibility == 'PUBLIC' || isAdmin());
+      allow get: if isValidId(contentId) && isSignedIn() &&
+                    ((existing().visibility == 'PUBLIC' && existing().approvalStatus == 'APPROVED') || isAdmin());
+      allow list: if isSignedIn() &&
+                     ((resource.data.visibility == 'PUBLIC' && resource.data.approvalStatus == 'APPROVED') || isAdmin());
 
       allow create: if isValidId(contentId) &&
                        isAdmin() &&
@@ -214,27 +284,44 @@ service cloud.firestore {
                        incoming().keys().hasAll([
                          'contentType', 'title', 'subtitle', 'description',
                          'category', 'language', 'mediaUrl', 'status',
-                         'visibility', 'publishedBy', 'createdAt', 'updatedAt'
+                         'visibility', 'approvalStatus', 'aiAssisted',
+                         'publishedBy', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
                          'contentType', 'title', 'subtitle', 'description',
                          'category', 'language', 'mediaUrl', 'status',
-                         'visibility', 'publishedBy', 'createdAt', 'updatedAt'
+                         'visibility', 'approvalStatus', 'aiAssisted',
+                         'publishedBy', 'createdAt', 'updatedAt'
                        ]) &&
+                       (!incoming().aiAssisted || (incoming().approvalStatus == 'PENDING_REVIEW' && incoming().visibility == 'ADMIN_ONLY')) &&
                        isValidAdminPublishedContent(incoming());
 
       allow update: if isValidId(contentId) &&
                        isAdmin() &&
                        isValidAdminPublishedContent(incoming()) &&
                        incoming().publishedBy == existing().publishedBy &&
+                       incoming().aiAssisted == existing().aiAssisted &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'contentType', 'title', 'subtitle', 'description',
                          'category', 'language', 'mediaUrl', 'status',
-                         'visibility', 'updatedAt'
+                         'visibility', 'approvalStatus', 'updatedAt'
                        ]);
 
       allow delete: if isValidId(contentId) && isAdmin();
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId) &&
+                       isAdmin() &&
+                       incoming().keys().hasAll(['actorUid', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+                       isValidAdminAuditLog(incoming(), request.auth.uid);
+
+      allow update, delete: if false;
     }
   }
 }
